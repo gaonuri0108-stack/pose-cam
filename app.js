@@ -62,16 +62,16 @@ async function addAll(list) { let failed = 0;
   if (failed) await sheet(`사진 ${failed}장을 넣지 못했어요`, [['확인', 1]]); }
 
 /* 맥에서 만든 묶음(zip)을 폴더째 넣는다. 안의 사진은 압축하지 않은 상태여야 한다 */
-async function addZip(file) { busy('묶음을 열고 있어요');
+async function addZip(file, quiet) { const say = t => quiet || busy(t); say('묶음을 열고 있어요');
   try { const cut = async (a, b) => file.slice(a, b).arrayBuffer(), tail = new DataView(await cut(Math.max(0, file.size - 65557), file.size)); let e = tail.byteLength - 22; while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
     if (e < 0) throw new Error('zip'); const n = tail.getUint16(e + 10, true), at = tail.getUint32(e + 16, true), cd = new DataView(await cut(at, at + tail.getUint32(e + 12, true))), all = new Map();
     for (let i = 0, p = 0; i < n; i++) { const L = cd.getUint16(p + 28, true); all.set(new TextDecoder().decode(new Uint8Array(cd.buffer, p + 46, L)).normalize('NFC'), { how: cd.getUint16(p + 10, true), size: cd.getUint32(p + 20, true), off: cd.getUint32(p + 42, true) }); p += 46 + L + cd.getUint16(p + 30, true) + cd.getUint16(p + 32, true); }
     const read = async x => { if (x.how) throw new Error('packed'); const h = new DataView(await cut(x.off, x.off + 30)), s = x.off + 30 + h.getUint16(26, true) + h.getUint16(28, true); return new Blob([await cut(s, s + x.size)], { type: 'image/jpeg' }); };
     const list = [...all.keys()].filter(k => /\.jpe?g$/i.test(k) && !k.startsWith('_') && FOLDERS.includes(k.split('/')[0])).sort().reverse(), have = new Set(poses.map(p => p.id)); let done = 0;
-    for (const k of list) { busy(`레퍼런스를 넣고 있어요 ${++done}/${list.length}`); const id = 'ref-' + k; if (have.has(id)) continue; const photo = await read(all.get(k)), th = all.get('_thumb/' + k);
+    for (const k of list) { say(`레퍼런스를 넣고 있어요 ${++done}/${list.length}`); const id = 'ref-' + k; if (have.has(id)) continue; const photo = await read(all.get(k)), th = all.get('_thumb/' + k);
       const p = { id, folder: k.split('/')[0], ...(th ? { photo, thumb: await read(th), ratio: await jpgRatio(photo) } : await makePose(photo)) }; await tx('readwrite', s => s.put(p)); poses.push(p); }
-    sortPoses(); busy(); drawLib(); if (!$('cam').hidden) drawCam(); navigator.storage?.persist?.(); if (!list.length) await sheet('묶음 안에 사진이 없어요', [['확인', 1]]);
-  } catch (err) { console.error(err); busy(); drawLib(); await sheet(err.name === 'QuotaExceededError' ? '폰에 남은 공간이 부족해요' : '이 묶음은 열 수 없어요', [['확인', 1]]); } }
+    sortPoses(); say(); const at = [$('grid').scrollTop, $('strip').scrollLeft]; drawLib(); if (!$('cam').hidden) drawCam(); $('grid').scrollTop = at[0]; $('strip').scrollLeft = at[1]; navigator.storage?.persist?.(); if (!list.length) await sheet('묶음 안에 사진이 없어요', [['확인', 1]]); return true;
+  } catch (err) { console.error(err); say(); drawLib(); await sheet(err.name === 'QuotaExceededError' ? '폰에 남은 공간이 부족해요' : '이 묶음은 열 수 없어요', [['확인', 1]]); } }
 /* 내가 넣은 사진이 먼저, 묶음 사진은 순서대로 */
 const sortPoses = () => poses.sort((a, b) => { const x = a.id.startsWith('ref-'), y = b.id.startsWith('ref-'); return x !== y ? x - y : x ? (a.id.split('/')[1].localeCompare(b.id.split('/')[1]) || a.id.localeCompare(b.id)) : b.id.localeCompare(a.id); });
 
@@ -226,10 +226,30 @@ document.addEventListener('visibilitychange', () => { if ($('cam').hidden) retur
 
 /* 시작: 기본 카메라처럼 바로 카메라부터 */
 if (S.ratio !== '사진' && !RATIO[S.ratio]) S.ratio = '사진'; poses = await tx('readonly', s => s.getAll()); for (const p of poses) p.ratio ||= await jpgRatio(p.photo).catch(() => null) || .75; sortPoses(); drawLib();
+/* 내 사진: 공개 주소에는 잠긴 조각만 있다. 열쇠는 주소의 # 뒤에 있어서 서버로 가지 않고, 한 번 쓰면 이 폰이 기억한다 */
+const codeOf = t => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''), pretty = c => c.replace(/(.{4})(?=.)/g, '$1-');
+let code = codeOf((location.hash.match(/^#k=([\w-]+)/) || [])[1]) || localStorage.getItem('pose-key') || '', pulling = false;
+const askCode = bad => new Promise(ok => { const i = el('input', { type: 'text', maxLength: 20, placeholder: 'abcd-efgh-jkmn', autocapitalize: 'none', autocomplete: 'off', spellcheck: false, enterKeyHint: 'done' }), end = v => { $('sheet').hidden = true; ok(v); }, go = () => codeOf(i.value) ? end(codeOf(i.value)) : i.focus();
+  i.onkeydown = e => e.key === 'Enter' && go(); $('card').replaceChildren(el('h2', { textContent: bad ? '코드가 맞지 않아요' : '사진 코드를 넣어 주세요' }), el('p', { textContent: '한 번만 넣으면 이 폰이 기억해요.' }), i, el('button', { textContent: '사진 받기', onclick: go }), el('button', { textContent: '나중에', onclick: () => end('') })); $('sheet').onclick = null; $('sheet').hidden = false; });
+const hex = h => Uint8Array.from(h.match(/../g), x => parseInt(x, 16));
+async function pull(again) { if (pulling || LOCAL || !crypto.subtle) return; pulling = true;
+  try { const r = await fetch('p/list.json', { cache: 'no-store' }); if (!r.ok) return; const L = await r.json(), got = new Set(JSON.parse(localStorage.getItem('pose-parts') || '[]')), save = () => localStorage.setItem('pose-parts', JSON.stringify([...got]));
+    const todo = L.parts.filter(p => !got.has(p.f)); if (!todo.length) return; if (!got.size && poses.filter(p => p.id.startsWith('ref-')).length >= L.n) { L.parts.forEach(p => got.add(p.f)); return save(); }
+    const open = (k, d) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.subarray(0, 12) }, k, d.subarray(12)); let key, bad = false;
+    while (!key) { if (!code) { if (again) return; code = await askCode(bad); if (!code) return; }
+      const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: hex(L.salt), iterations: 300000 }, await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      try { await open(k, hex(L.check)); key = k; } catch { code = ''; bad = true; localStorage.removeItem('pose-key'); } }
+    localStorage.setItem('pose-key', code); let n = L.parts.reduce((s, p) => s + (got.has(p.f) ? p.n : 0), 0); note(`사진을 받고 있어요 ${n}/${L.n}장`, 0);
+    for (const p of todo) { const f = await fetch('p/' + p.f, { cache: 'no-store' }); if (!f.ok) throw new Error('part ' + f.status);
+      if (!await addZip(new Blob([await open(key, new Uint8Array(await f.arrayBuffer()))]), true)) return; got.add(p.f); save(); n += p.n; note(`사진을 받고 있어요 ${n}/${L.n}장`, 0); }
+    note('사진을 다 받았어요. 이제 인터넷 없이도 보여요.', 4000);
+  } catch (e) { if ($('note').textContent.startsWith('사진을 받고')) note('사진을 받다가 끊겼어요. 다시 열면 이어서 받아요.', 5000); } finally { pulling = false; } }
+document.addEventListener('visibilitychange', () => document.hidden || pull(true)); addEventListener('online', () => pull(true));
+
 /* 아이폰 사파리에서 열면 먼저 홈 화면에 추가하게 안내한다. 사파리와 홈 화면 앱은 사진 보관함이 서로 다르다 */
-const HOME = navigator.standalone === true; if (navigator.standalone === false && navigator.maxTouchPoints > 1) await sheet('공유 메뉴에서 ‘홈 화면에 추가’를 누르고, 홈 화면에 생긴 ‘포즈’로 열어 주세요', [['여기서 그냥 써 보기', 1]]);
-openCam(null);
-if (HOME && !poses.length && await sheet('따라 찍을 사진 묶음을 넣어 주세요. 한 번만 넣으면 폰에 계속 남아요', [['레퍼런스.zip 고르기', 1], ['나중에 넣기', null]])) $('file').click();
+if (navigator.standalone === false && navigator.maxTouchPoints > 1) for (let t = '공유 메뉴에서 ‘홈 화면에 추가’를 누르고, 홈 화면에 생긴 ‘포즈’로 열어 주세요';;) {
+  if (await sheet(t, [...(code ? [['사진 코드 복사하기 ' + pretty(code), 2]] : []), ['여기서 그냥 써 보기', 1]]) !== 2) break; await navigator.clipboard?.writeText(pretty(code)).catch(() => {}); t = '코드를 복사했어요. 이제 공유 메뉴에서 ‘홈 화면에 추가’를 눌러 주세요. 앱이 코드를 물어보면 붙여 넣으면 돼요'; }
+openCam(null); pull();
 if (LOCAL && localStorage.getItem('pose-ref') !== '5') { /* 앱 안 연습 창은 큰 파일을 한 번에 못 받아서 나눠 읽는다 */
   try { const r = await fetch('레퍼런스.zip', { cache: 'no-store' }); if (r.ok) { const z = new Uint8Array(+r.headers.get('content-length')), rd = r.body.getReader(); let n = 0; for (let c; !(c = await rd.read()).done; n += c.value.length) z.set(c.value, n);
     await addZip({ size: n, slice: (a, b) => new Blob([z.subarray(a, b)]) }); if (poses.some(p => p.id.startsWith('ref-'))) localStorage.setItem('pose-ref', 5); } } catch (e) { console.error(e); } }
