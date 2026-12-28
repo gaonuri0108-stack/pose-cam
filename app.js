@@ -70,7 +70,7 @@ async function addZip(file, quiet) { const say = t => quiet || busy(t); say('묶
     const list = [...all.keys()].filter(k => /\.jpe?g$/i.test(k) && !k.startsWith('_') && FOLDERS.includes(k.split('/')[0])).sort().reverse(), have = new Set(poses.map(p => p.id)); let done = 0;
     for (const k of list) { say(`레퍼런스를 넣고 있어요 ${++done}/${list.length}`); const id = 'ref-' + k; if (have.has(id)) continue; const photo = await read(all.get(k)), th = all.get('_thumb/' + k);
       const p = { id, folder: k.split('/')[0], ...(th ? { photo, thumb: await read(th), ratio: await jpgRatio(photo) } : await makePose(photo)) }; await tx('readwrite', s => s.put(p)); poses.push(p); }
-    sortPoses(); say(); const at = [$('grid').scrollTop, $('strip').scrollLeft]; drawLib(); if (!$('cam').hidden) drawCam(); $('grid').scrollTop = at[0]; $('strip').scrollLeft = at[1]; navigator.storage?.persist?.(); if (!list.length) await sheet('묶음 안에 사진이 없어요', [['확인', 1]]); return true;
+    sortPoses(); say(); const pos = [$('grid').scrollTop, $('strip').scrollLeft]; drawLib(); if (!$('cam').hidden) drawCam(); $('grid').scrollTop = pos[0]; $('strip').scrollLeft = pos[1]; navigator.storage?.persist?.(); if (!list.length) await sheet('묶음 안에 사진이 없어요', [['확인', 1]]); return true;
   } catch (err) { console.error(err); say(); drawLib(); await sheet(err.name === 'QuotaExceededError' ? '폰에 남은 공간이 부족해요' : '이 묶음은 열 수 없어요', [['확인', 1]]); } }
 /* 내가 넣은 사진이 먼저, 묶음 사진은 순서대로 */
 const sortPoses = () => poses.sort((a, b) => { const x = a.id.startsWith('ref-'), y = b.id.startsWith('ref-'); return x !== y ? x - y : x ? (a.id.split('/')[1].localeCompare(b.id.split('/')[1]) || a.id.localeCompare(b.id)) : b.id.localeCompare(a.id); });
