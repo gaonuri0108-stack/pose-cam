@@ -1,0 +1,88 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="robots" content="noindex,nofollow"><title>포즈 카메라</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="포즈"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.45 -apple-system,"Apple SD Gothic Neo",Pretendard,sans-serif;word-break:keep-all;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}button:focus-visible{outline:2px solid #ffd60a;outline-offset:2px}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;display:block}
+[hidden]{display:none!important}
+.view{position:fixed;inset:0;display:flex;flex-direction:column;background:#000}
+#lib{padding-top:env(safe-area-inset-top)}
+.top{display:flex;align-items:center;justify-content:space-between;padding:14px 20px 4px}h1{font-size:28px;line-height:1.3;margin:0;font-weight:700}
+.txt{min-height:44px;padding:0 4px;font-weight:600;color:#ffd60a}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 20px 14px;scrollbar-width:none;flex:none}.chips::-webkit-scrollbar,.strip::-webkit-scrollbar{display:none}
+.chips button{flex:none;height:38px;padding:0 16px;border-radius:19px;background:#1c1c1e;color:#c7c7cc;font-size:15px;font-weight:600}.chips .on{background:#fff;color:#000}
+.grid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:2px;align-content:start;grid-auto-rows:max-content;grid-auto-flow:dense;padding-bottom:calc(110px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
+.cell{position:relative;display:block;width:100%;background:#1c1c1e;overflow:hidden}.cell::before{content:"";display:block;padding-top:133.33%}.cell.w{grid-column:span 2}.cell.w::before{padding-top:calc(66.67% - 1.3px)}.cell img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}.cell.sel::after{content:"";position:absolute;inset:0;border:3px solid #ffd60a;background:#0005}
+.empty{grid-column:1/-1;padding:72px 32px;text-align:center;color:#98989f}.empty b{display:block;color:#fff;font-size:20px;margin-bottom:6px}
+.bar{position:absolute;left:0;right:0;bottom:0;padding:24px 20px calc(16px + env(safe-area-inset-bottom));display:flex;gap:10px;background:linear-gradient(transparent,#000 38%)}
+.bar button{flex:1;height:54px;border-radius:16px;background:#2c2c2e;font-weight:600;font-size:17px}.bar .main{background:#fff;color:#000}.bar .red{color:#ff6961}
+.bar button:disabled{opacity:.4}
+#cam{touch-action:none;padding:env(safe-area-inset-top) 0 calc(4px + env(safe-area-inset-bottom))}
+.ct{display:flex;justify-content:space-between;align-items:center;padding:0 12px;height:48px;flex:none}.ct button{min-width:44px;height:48px;display:flex;align-items:center;justify-content:center;gap:3px;font-weight:600;font-size:15px}.ct .on{color:#ffd60a}#quiet .mut,#quiet.on .snd{display:none}#quiet.on .mut{display:inline}.ct b{font-size:13px}.ct b:empty,.ct .on .off{display:none}
+#area{flex:1;min-height:0;min-width:0;display:grid;place-items:center;overflow:hidden}#stage{position:relative;overflow:hidden;background:#111}
+#video,#fake,#live{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.mirror{transform:scaleX(-1)}
+#ghost{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;will-change:transform}
+#lines{position:absolute;inset:0;pointer-events:none;background:linear-gradient(#fff6,#fff6) 33.33% 0/1px 100% no-repeat,linear-gradient(#fff6,#fff6) 66.67% 0/1px 100% no-repeat,linear-gradient(#fff6,#fff6) 0 33.33%/100% 1px no-repeat,linear-gradient(#fff6,#fff6) 0 66.67%/100% 1px no-repeat}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:120px;font-weight:300;text-shadow:0 2px 20px #0008;pointer-events:none}
+#blink{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}#blink.go{animation:f .22s}@keyframes f{0%{opacity:1}100%{opacity:0}}#glow{position:fixed;inset:0;background:#fff;z-index:4}
+#low{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;gap:4px;padding-bottom:4px}
+.zoom{display:flex;gap:6px;padding-bottom:4px}.zoom button{position:relative;width:36px;height:36px;border-radius:18px;background:#0007;font-size:12px;font-weight:600}.zoom button::after{content:"";position:absolute;inset:-4px -3px}.zoom .on{color:#ffd60a}
+#ratios{position:absolute;top:10px;left:0;right:0;margin:auto;width:max-content;max-width:calc(100% - 16px);display:flex;background:#000b;border-radius:22px;padding:0 4px}#ratios button{height:44px;padding:0 10px;font-size:14px;font-weight:600;white-space:nowrap}#ratios .on{color:#ffd60a}#ratios:not([hidden])~#note{display:none}
+.shapes{display:flex;gap:4px;padding:0 12px 6px;flex:none}.shapes button{height:36px;padding:0 10px;font-size:14px;font-weight:600;color:#98989f}.shapes .on{color:#ffd60a}.kAmt,.kEv{flex:none;height:44px;padding:0 4px;font-size:14px;font-weight:600;color:#d1d1d6;white-space:nowrap}.kEv{min-width:40px}.kAmt.on,.kEv.on{color:#ffd60a}
+#note{position:absolute;top:12px;left:16px;right:16px;margin:auto;width:max-content;max-width:calc(100% - 32px);background:#000a;border-radius:14px;padding:8px 14px;font-size:14px;text-align:center}
+.row{display:flex;align-items:center;gap:12px;padding:0 16px;width:100%}.row span{color:#d1d1d6;font-size:13px;flex:none}#low .row{gap:8px;padding:0 10px;background:linear-gradient(transparent,#0008);text-shadow:0 1px 3px #000}
+#low .row button{flex:none;min-width:40px;height:44px;display:grid;place-items:center;font-size:14px;font-weight:600;touch-action:none}#low .row .on{color:#ffd60a}
+input[type=range]{flex:1;min-width:0;height:44px;margin:0;background:none;-webkit-appearance:none;appearance:none;touch-action:pan-x}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#fff5}input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-10px;border-radius:12px;background:#fff}
+.ctl{flex:none;display:flex;flex-direction:column}#panel{height:66px;padding-top:6px}
+.strip{display:flex;gap:6px;overflow-x:auto;padding:2px 12px;scrollbar-width:none;touch-action:pan-x;flex:none}.strip button{flex:none;width:44px;height:58px;border-radius:8px;overflow:hidden}.strip .w{width:77px}.strip .s{width:58px}.strip img{width:100%;height:100%;object-fit:cover;display:block}.strip .on{box-shadow:0 0 0 2px #ffd60a}
+.strip .tool{background:#1c1c1e;color:#d1d1d6;font-size:11px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}.strip .tool svg{width:20px;height:20px}
+.strip .look{width:52px;border-radius:0;font-size:12px;line-height:16px;color:#d1d1d6;white-space:nowrap;text-overflow:ellipsis;box-shadow:none}.look canvas,.look i{display:grid;place-items:center;width:42px;height:42px;margin:0 auto;border-radius:21px;background:#1c1c1e;font-style:normal}.strip .look.on{color:#ffd60a;font-weight:600}.look.on canvas{box-shadow:0 0 0 2px #000,0 0 0 4px #ffd60a}.strip .look{padding-top:4px;height:62px;margin-top:-3px;overflow:visible}.look canvas,.look i{width:38px!important;height:38px!important;margin-bottom:5px!important}
+.tabs{display:flex;justify-content:center;gap:8px;height:34px}.tabs button{padding:0 18px;font-size:14px;font-weight:600;color:#aeaeb2;position:relative}.tabs button::after{content:"";position:absolute;inset:-5px 0}.tabs .on{color:#ffd60a}
+.shoot{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:4px 28px 6px}.shoot>*:last-child{justify-self:end}
+#shutter{width:70px;height:70px;border-radius:35px;border:4px solid #fff;padding:4px}#shutter::after{content:"";display:block;width:100%;height:100%;border-radius:50%;background:#fff;transition:transform .12s}#shutter:active::after{transform:scale(.88)}
+.rnd{width:48px;height:48px;border-radius:24px;background:#1c1c1e;display:grid;place-items:center;overflow:hidden}.rnd img{width:100%;height:100%;object-fit:cover}#last{border-radius:10px}
+#shot{padding-top:env(safe-area-inset-top)}#shot .top{padding:4px 16px}#shot .pics{flex:1;min-height:0;display:flex;gap:2px;align-items:center}#shot .pics img{flex:1;min-width:0;width:50%;height:100%;object-fit:contain}
+#size{color:#98989f;font-size:13px}#tune{flex:none;padding:8px 0 calc(84px + env(safe-area-inset-bottom))}#tune .strip{padding:4px 12px}
+#busy,#sheet{position:fixed;inset:0;z-index:5;background:#0009;display:flex;flex-direction:column;justify-content:flex-end}#busy{align-items:center;justify-content:center;gap:14px;background:#000c;text-align:center;padding:32px}
+.spin{width:32px;height:32px;border-radius:50%;border:3px solid #fff3;border-top-color:#fff;animation:s .8s linear infinite}@keyframes s{to{transform:rotate(1turn)}}
+.card{background:#1c1c1e;border-radius:20px 20px 0 0;padding:22px 20px calc(16px + env(safe-area-inset-bottom))}.card h2{font-size:20px;margin:0 0 10px}.card button{display:block;width:100%;text-align:left;min-height:52px;font-size:17px;border-top:1px solid #2c2c2e}.card button:first-of-type{border:0}.card .red{color:#ff6961}
+.card input{width:100%;height:52px;border-radius:12px;border:0;background:#2c2c2e;color:#fff;font:inherit;font-size:17px;padding:0 14px;margin-bottom:8px;-webkit-user-select:text;user-select:text}.card p{margin:-4px 0 10px;color:#aeaeb2}
+@media(max-height:740px){#cam{padding-top:0}.ct{position:absolute;z-index:2;top:0;left:0;right:0;height:auto;padding:env(safe-area-inset-top) 6px 0;background:linear-gradient(#0008,transparent)}.ct button{height:44px;text-shadow:0 1px 4px #000}#note,#ratios{top:68px}#panel{height:62px;padding-top:3px}.tabs{height:28px}.shoot{padding:2px 28px 2px}#shutter{width:66px;height:66px}}
+@media(min-width:600px) and (min-height:501px){.view,#sheet{max-width:430px;margin:0 auto}}
+@media(orientation:landscape) and (max-height:500px){.view{padding-left:env(safe-area-inset-left)!important;padding-right:env(safe-area-inset-right)!important}.grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
+#cam{flex-direction:row;padding-top:0;padding-bottom:0}.ct{position:static;flex-direction:column;width:52px;height:100%;padding:6px 0;background:none;justify-content:space-evenly}#note,#ratios{top:12px}
+.ctl{width:236px;height:100%;padding:8px 0 calc(8px + env(safe-area-inset-bottom))}#panel{height:auto;flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;touch-action:pan-y}#panel:not(.shut)+.tabs{margin-top:4px}#panel .strip{flex-wrap:wrap;overflow:visible;touch-action:pan-y;gap:8px 9px}#panel.shut{visibility:hidden}.shoot{padding:6px 16px 0}
+#shot:not([hidden]){display:grid;grid-template-columns:1fr 300px;grid-template-rows:auto 1fr auto;padding-top:0}#shot .pics{grid-column:1;grid-row:1/4;height:100vh;height:100dvh}#shot .top,#tune,#shot .bar{grid-column:2}#shot .bar{position:static;padding:8px 16px calc(12px + env(safe-area-inset-bottom));background:none}#tune{padding:0}#cmp,#home{font-size:14px}}
+@media(prefers-reduced-motion:reduce){#blink.go{animation:none}}
+</style></head><body>
+<section class="view" id="lib"><div class="top"><h1>레퍼런스</h1><span><button class="txt" id="fix">내 사진 보정</button> <button class="txt" id="edit">선택</button></span></div>
+<div class="chips" id="chips"></div><div class="shapes" id="shapes"></div><div class="grid" id="grid"></div>
+<div class="bar" id="barA"><button id="free">카메라</button><button class="main" id="add">사진 추가</button></div>
+<div class="bar" id="barB" hidden><button class="red" id="del">삭제</button><button class="main" id="move">폴더 옮기기</button></div>
+<input type="file" id="file" accept="image/*,.zip,application/zip" multiple hidden><input type="file" id="own" accept="image/*" hidden><input type="file" id="tone" accept="image/*" multiple hidden></section>
+
+<section class="view" id="cam" hidden>
+<div class="ct">
+<button id="light" aria-label="플래시"><svg viewBox="0 0 24 24"><path d="M13 3L6 13.500h5L10 21l7-10.500h-5z"/><path class="off" d="M4 4l16 16"/></svg></button>
+<button id="ratio" aria-label="사진 비율">4:3</button>
+<button id="wide" aria-label="가로로 찍기"><svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="12" rx="1.500"/><path d="M4 12v6a2 2 0 002 2h12M15.500 17.500L18 20l-2.500 2.500"/></svg></button>
+<button id="lineB" aria-label="격자"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1.500"/><path d="M9.300 4v16M14.700 4v16M4 9.300h16M4 14.700h16"/></svg></button>
+<button id="quiet" aria-label="무음으로 찍기"><svg viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path class="snd" d="M15 9a4 4 0 010 6M17.500 6.500a8 8 0 010 11"/><path class="mut" d="M15.500 9.500l5 5M20.500 9.500l-5 5"/></svg></button>
+<button id="timer" aria-label="타이머"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.500"/><path d="M12 9v4l2.500 2M9.500 2.500h5"/></svg><b></b></button></div>
+<div id="area"><div id="stage"><video id="video" playsinline muted autoplay></video><canvas id="fake" width="900" height="1200" hidden></canvas><canvas id="live" hidden></canvas><img id="ghost" alt=""><div id="lines" hidden></div>
+<div id="low"><div class="zoom" id="zoom"></div>
+<div class="row" id="adjRef"><button id="flip" aria-label="레퍼런스 좌우 뒤집기"><svg viewBox="0 0 24 24"><path d="M12 4v16M8.500 7L3.500 17h5zM15.500 7l5 10h-5z"/></svg></button><input type="range" id="op" min="0" max="90" aria-label="레퍼런스 진하기"><button id="reset" aria-label="레퍼런스 위치 처음으로"><svg viewBox="0 0 24 24"><path d="M4.500 12a7.500 7.500 0 107.500-7.500c-2.500 0-4.700 1.200-6.200 3M5 4v4h4"/></svg></button><button id="peek">가리기</button></div>
+<div class="row" id="adjLook"><button class="kAmt">세기</button><button class="kEv">밝기</button><input type="range" class="amt" min="20" max="150" aria-label="필터 세기"></div></div>
+<div id="ratios" hidden></div><div id="note" hidden></div><div id="count"></div><div id="blink"></div></div></div>
+<div class="ctl"><div id="panel"><div class="strip" id="strip"></div><div class="strip" id="looks"></div></div>
+<div class="tabs"><button id="tabRef">레퍼런스</button><button id="tabLook">필터</button></div>
+<div class="shoot"><button class="rnd" id="last" aria-label="방금 찍은 사진"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 16l4.500-4.500L13 16l2.500-2.500L20 18"/></svg></button><button id="shutter" aria-label="찍기"></button><button class="rnd" id="turn" aria-label="앞뒤 카메라 바꾸기"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 0114-4.500L20 9M20 4v5h-5M20 13a8 8 0 01-14 4.500L4 15M4 20v-5h5"/></svg></button></div></div>
+<div id="glow" hidden></div></section>
+
+<section class="view" id="shot" hidden><div class="top"><button class="txt" id="home">카메라</button><span id="size"></span><button class="txt" id="cmp">레퍼런스와 비교</button></div><div class="pics"><img id="ref" alt="따라 한 레퍼런스" hidden><img id="pic" alt="찍은 사진"></div><div id="tune"><div class="strip" id="looks2"></div><div class="row" id="amtRow"><button class="kAmt">세기</button><button class="kEv">밝기</button><input type="range" class="amt" min="20" max="150" aria-label="필터 세기"></div></div><div class="bar"><button id="again">다시 찍기</button><button class="main" id="save">사진 저장</button></div></section>
+<div id="busy" hidden><div class="spin"></div><div id="busyT"></div></div><div id="sheet" hidden><div class="card" id="card"></div></div>
+<script type="module" src="app.js"></script></body></html>
