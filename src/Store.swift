@@ -109,22 +109,24 @@ final class Store: ObservableObject {
 
     // MARK: 찍은 사진 → 필터 → 사진 앱
     /// 원본 화소 그대로 필터를 입혀 저장용 파일로 만든다
-    func develop(_ data: Data, ratio: Double?, tone: Tone?, look: Look?, amt: Double, ev: Double, grain: Double) -> (Data, CVPixelBuffer)? {
-        autoreleasepool {
+    func develop(_ data: Data, ratio: Double?, tone: Tone?, look: Look?, amt: Double, ev: Double, grain: Double) -> Data? {
+        // 원본 그림은 필터를 입히자마자 놓아준다(램이 적은 6S)
+        let o: CVPixelBuffer? = autoreleasepool {
             guard let b = Engine.open(data) else { return nil }
             let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), (w, h) = ratio.map { Engine.crop(W, H, $0) } ?? (W, H)
-            guard let o = Engine.shared.render(b, w, h, tone ?? Engine.measure(b), .init(look: look, amt: amt, ev: ev, grain: grain)) else { return nil }
-            return Engine.file(o, from: data, heic: Store.heic).map { ($0, o) }
+            return Engine.shared.render(b, w, h, tone ?? Engine.measure(b), .init(look: look, amt: amt, ev: ev, grain: grain))
         }
+        return autoreleasepool { o.flatMap { Engine.file($0, from: data, heic: Store.heic) } }
     }
     static let heic: Bool = (CGImageDestinationCopyTypeIdentifiers() as? [String])?.contains("public.heic") ?? false && MTLCreateSystemDefaultDevice()?.supportsFamily(.apple4) == true
     /// 사진 앱에 저장까지 끝난 것들
     var shots: [Taken] { taken.filter { $0.wait != true } }
     /// 찍은 한 장을 뒤에서 처리한다. 카메라는 그동안 계속 쓸 수 있다.
     /// 원본과 기록부터 남기므로, 처리 중에 폰을 잠가도 다음에 열 때 이어서 저장한다
-    func finish(_ s: Camera.Shot, ratio: Double) {
-        let l = look(p.look), hold = Hold()
-        let t = Taken(id: "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(4))", ratio: ratio, look: p.look, amt: p.amt, ev: l == nil ? 0 : p.ev, tone: s.flashed ? nil : s.tone?.turned(s.side), ref: ref?.id, wait: true)
+    /// p, ref는 셔터를 누른 순간의 설정이다. 처리되는 사이에 필터를 바꿔도 누를 때 보이던 대로 저장한다
+    func finish(_ s: Camera.Shot, ratio: Double, p: Prefs, ref: String?) {
+        let l = look(p.look, ref: ref), hold = Hold()
+        let t = Taken(id: "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(4))", ratio: ratio, look: p.look, amt: p.amt, ev: l == nil ? 0 : p.ev, tone: s.flashed ? nil : s.tone?.turned(s.side), ref: ref, wait: true)
         disk.async {
             let kept = (try? s.data.write(to: t.original)) != nil
             DispatchQueue.main.async {
@@ -134,28 +136,43 @@ final class Store: ObservableObject {
         }
     }
     private let disk = DispatchQueue(label: "disk", qos: .userInitiated)
-    private var running: Set<String> = []
+    private var running: Set<String> = [], fails: [String: Int] = [:]
+    private static let blocked = "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜면 이어서 저장해요."
     private func prune() {
         while taken.count > Store.keep, let i = taken.lastIndex(where: { $0.wait != true }) { let o = taken.remove(at: i); try? FileManager.default.removeItem(at: o.original); try? FileManager.default.removeItem(at: o.thumb) }
     }
     /// 아직 저장되지 않은 사진을 마저 저장한다. 찍은 뒤와 앱을 다시 열 때 부른다
     func settle() {
+        // 화면이 꺼졌거나 다른 앱에 가 있으면 그래픽 칩을 쓸 수 없다. 다시 열 때 이어서 한다
+        guard UIApplication.shared.applicationState != .background, taken.contains(where: { $0.wait == true }) else { return }
+        // 권한이 꺼져 있으면 필터부터 입히느라 폰을 달구지 않는다
+        if !Store.testing, [.denied, .restricted].contains(PHPhotoLibrary.authorizationStatus(for: .addOnly)) { return say(Store.blocked, 5) }
         for t in taken.reversed() where t.wait == true && !running.contains(t.id) {
-            running.insert(t.id); let hold = Hold(), l = look(t.look, ref: t.ref)
+            running.insert(t.id); let hold = Hold(), last = (fails[t.id] ?? 0) >= 2, l = look(t.look, ref: t.ref)
             let end = { (saved: Bool) in self.running.remove(t.id); if saved, let i = self.taken.firstIndex(where: { $0.id == t.id }) { self.taken[i].wait = nil; self.save(self.taken, "taken") }; hold.end() }
             line.async {
                 guard let d = try? Data(contentsOf: t.original) else { return DispatchQueue.main.async { self.taken.removeAll { $0.id == t.id }; self.save(self.taken, "taken"); end(false) } }
                 let r = self.develop(d, ratio: t.ratio, tone: t.tone, look: l, amt: t.amt, ev: t.ev, grain: 0)
-                if let o = r?.0, let b = Engine.open(o, side: 300), let j = Engine.file(b, from: nil, heic: false) { try? j.write(to: t.thumb) }
+                let out = r ?? (last ? d : nil)
+                if let o = out, let b = Engine.open(o, side: 300), let j = Engine.file(b, from: nil, heic: false) { try? j.write(to: t.thumb) }
                 DispatchQueue.main.async {
-                    // 화면이 꺼졌거나 다른 앱에 가 있으면 그래픽 칩을 쓸 수 없다. 다시 열 때 이어서 한다
-                    if r == nil, UIApplication.shared.applicationState != .active { return end(false) }
-                    Store.toAlbum(r?.0 ?? d) { ok in end(ok); if !ok { self.say("사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜면 이어서 저장해요.", 5) } }
+                    if r == nil, UIApplication.shared.applicationState == .background { return end(false) }
+                    // 막 돌아온 참이라 실패했을 수 있으니 두 번 더 해 본다. 그래도 안 되면 원본이라도 저장한다
+                    guard let o = out else { end(false); self.fails[t.id, default: 0] += 1; return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.settle() } }
+                    Store.toAlbum(o) { ok in end(ok); if !ok { self.say(Store.blocked, 5) } else if r == nil { self.say("필터를 입히지 못해서 원본으로 저장했어요", 5) } }
                 }
             }
         }
     }
     func mark(_ t: Taken) { if let i = taken.firstIndex(where: { $0.id == t.id }) { taken[i] = t; save(taken, "taken") } }
+    /// 가짜 장면으로 시험하는 중인지
+    static let testing: Bool = {
+        #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
+        return Mock.on
+        #else
+        return false
+        #endif
+    }()
     static func toAlbum(_ d: Data, _ done: @escaping (Bool) -> Void) {
         #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
         // 시험할 땐 진짜 사진 앱에 넣지 않고 파일로만 남긴다

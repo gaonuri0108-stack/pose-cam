@@ -67,7 +67,7 @@ struct Edit: View {
         s.line.async {
             let o = s.develop(d, ratio: r, tone: tone, look: p.look, amt: p.amt, ev: p.ev, grain: p.grain)
             guard let o = o else { return DispatchQueue.main.async { saving = false; s.say("저장하지 못했어요. 한 번 더 눌러 주세요.") } }
-            Store.toAlbum(o.0) { ok in saving = false; saved = ok; if ok { if let t = t { s.mark(t); shot = t } }; s.say(ok ? "사진 앱에 새 사진으로 저장했어요" : "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜 주세요.", ok ? 2.4 : 5) }
+            Store.toAlbum(o) { ok in saving = false; saved = ok; if ok { if let t = t { s.mark(t); shot = t } }; s.say(ok ? "사진 앱에 새 사진으로 저장했어요" : "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜 주세요.", ok ? 2.4 : 5) }
         }
     }
 }

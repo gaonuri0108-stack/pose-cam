@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: 아이폰용 파일 만들기
@@ -18,9 +18,17 @@ jobs:
           mkdir out && cp build/ios/PoseCam.ipa out/
       - uses: actions/upload-artifact@v4
         with: { name: ipa, path: out/PoseCam.ipa, retention-days: 5 }
+  look:
+    runs-on: macos-26
+    timeout-minutes: 25
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: { phone: [iPhone-17, iPhone-SE-3rd-generation] }
+    steps:
+      - uses: actions/checkout@v4
       - name: 가짜 아이폰에서 화면 찍기
-        continue-on-error: true
-        run: ./sim.sh
+        run: ./sim.sh ${{ matrix.phone }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: shots, path: shots, retention-days: 5, if-no-files-found: ignore }
+        with: { name: "shots-${{ matrix.phone }}", path: shots, retention-days: 5, if-no-files-found: ignore }

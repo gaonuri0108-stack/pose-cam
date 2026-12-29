@@ -37,7 +37,7 @@ struct ShootView: View {
         .foregroundColor(.white).background(Color.black.ignoresSafeArea())
         .overlay(Color.white.ignoresSafeArea().opacity(glow ? 1 : 0).allowsHitTesting(false))
         .onAppear { s.settle(); cam.willShoot = { blink = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) { withAnimation(.easeOut(duration: 0.16)) { blink = false } } }; apply(); cam.start(front: s.p.front); demo() }
-        .onChange(of: phase) { p in if p == .active { s.settle() }; if p == .active, cover == nil { cam.start(front: s.p.front) } else if p == .background { stopClock(); cam.stop() } }
+        .onChange(of: phase) { p in if p == .active { s.settle() }; if p == .active, cover == nil { cam.start(front: s.p.front) } else if p == .background { stopClock(); cam.hush(); cam.stop() } }
         .onChange(of: s.p) { _ in apply() }.onChange(of: s.ref) { _ in apply() }.onChange(of: stage) { v in cam.setSensorWide(v > 1.05) }.onChange(of: cam.hasSensorWide) { _ in cam.setSensorWide(stage > 1.05) }
         .onChange(of: s.p.tab) { _ in drawIcons() }.onChange(of: cam.state) { v in if v == .on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { drawIcons() } } }.onChange(of: s.p.front) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { drawIcons() } }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AVCaptureDeviceSubjectAreaDidChangeNotification"))) { _ in cam.sceneMoved() }
@@ -78,7 +78,7 @@ struct ShootView: View {
     // MARK: 가운데
     private func finder(_ z: CGSize) -> some View {
         ZStack {
-            Finder(cam: cam, tap: { p in focus(p) }, move: { d, k, c, end in drag(d, k, c, end, z) }, press: press)
+            Finder(cam: cam, active: sheet == nil && cover == nil, tap: { p in focus(p) }, move: { d, k, c, end in drag(d, k, c, end, z) }, press: press)
             if let r = s.ref { ghost(r, z) }
             if s.p.lines { Lines().stroke(.white.opacity(0.45), lineWidth: 0.6).allowsHitTesting(false) }
             if let a = aim { Rectangle().stroke(gold, lineWidth: 1.3).frame(width: 74, height: 74).position(x: a.x * z.width, y: a.y * z.height).allowsHitTesting(false).transition(.opacity) }
@@ -103,7 +103,7 @@ struct ShootView: View {
             let now = cam.stops.min { abs(log($0 / cam.zoom)) < abs(log($1 / cam.zoom)) }
             ForEach(cam.stops, id: \.self) { k in
                 let on = k == now, v = on ? cam.zoom : k, t = (v * 10).rounded() / 10
-                Button { cam.setZoom(k, smooth: true) } label: { Text((t == t.rounded() ? "\(Int(t))" : t < 1 ? String(String(format: "%.1f", t).dropFirst()) : String(format: "%.1f", t)) + (on ? "배" : "")).font(.system(size: on ? 12.5 : 12, weight: .semibold)).foregroundColor(on ? gold : .white).rotationEffect(turn).frame(width: 37, height: 37).background(Color.black.opacity(0.45)).clipShape(Circle()) }.accessibilityLabel("\(t)배")
+                Button { cam.setZoom(k, smooth: true) } label: { Text((t == t.rounded() ? "\(Int(t))" : t < 1 ? String(String(format: "%.1f", t).dropFirst()) : String(format: "%.1f", t)) + (on ? "배" : "")).font(.system(size: on ? 12.5 : 12, weight: .semibold)).lineLimit(1).fixedSize().foregroundColor(on ? gold : .white).rotationEffect(turn).frame(width: 37, height: 37).background(Color.black.opacity(0.45)).clipShape(Circle()) }.accessibilityLabel("\(t)배")
             }
             if s.ref != nil, s.p.tab == "ref" {
                 Divider().frame(height: 20)
@@ -179,6 +179,7 @@ struct ShootView: View {
         if end { spot0 = nil; s.keepSpot() }
     }
     func press() {
+        guard sheet == nil, cover == nil else { return }
         if clock != nil { return stopClock() }
         guard s.p.timer > 0 else { return snap() }
         left = s.p.timer; clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in left -= 1; if left <= 0 { stopClock(); snap() } }
@@ -186,8 +187,8 @@ struct ShootView: View {
     private func stopClock() { clock?.invalidate(); clock = nil; left = 0 }
     func snap() {
         let light = UIScreen.main.brightness
-        let r = out, own = s.p.front && s.p.flash == .on && !cam.canFlash
-        let go = { cam.shoot(flash: s.p.flash, big: s.p.big) { x in if own { glow = false; UIScreen.main.brightness = light }; if let x = x { s.finish(x, ratio: r) } else { s.say("사진을 찍지 못했어요. 한 번 더 눌러 주세요.") } } }
+        let r = out, p = s.p, ref = s.ref?.id, own = s.p.front && s.p.flash == .on && !cam.canFlash
+        let go = { cam.shoot(flash: p.flash, big: p.big) { x in if own { glow = false; UIScreen.main.brightness = light }; if let x = x { s.finish(.init(data: x.data, tone: x.tone, side: x.side, flashed: x.flashed || own), ratio: r, p: p, ref: ref) } else { s.say("사진을 찍지 못했어요. 한 번 더 눌러 주세요.") } } }
         if own { glow = true; UIScreen.main.brightness = 1; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: go) } else { go() }
     }
     func drawIcons() {
@@ -205,9 +206,9 @@ struct ShootView: View {
         guard let (k, u) = got else { if cover == nil { cam.start(front: s.p.front) }; return }
         got = nil
         if k == .album, let d = try? Data(contentsOf: u[0]) { cam.stop(); cover = .edit(.album(d)); try? FileManager.default.removeItem(at: u[0]); return }
-        cam.start(front: s.p.front)
-        if k == .ref { Ask.pick("어느 폴더에 넣을까요?", Store.folders) { s.add(u, to: $0) } }
-        if k == .tone { Ask.name("필터 이름을 정해 주세요", u.count > 1 ? "사진 \(u.count)장의 가운데 톤으로 만들어요." : "여러 장을 고르면 더 정확해져요.") { n in if s.names.contains(n) { s.say("이미 있는 이름이에요") } else { s.addLook(n, from: u) } } }
+        cam.start(front: s.p.front); let toss = { for x in u { try? FileManager.default.removeItem(at: x) } }
+        if k == .ref { Ask.pick("어느 폴더에 넣을까요?", Store.folders, no: toss) { s.add(u, to: $0) } }
+        if k == .tone { Ask.name("필터 이름을 정해 주세요", u.count > 1 ? "사진 \(u.count)장의 가운데 톤으로 만들어요." : "여러 장을 고르면 더 정확해져요.", no: toss) { n in if s.names.contains(n) { s.say("이미 있는 이름이에요"); toss() } else { s.addLook(n, from: u) } } }
     }
 }
 
@@ -220,8 +221,12 @@ struct Full: View {
 /// 짧은 질문 창
 enum Ask {
     private static var top: UIViewController? { var v = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow } }.first?.rootViewController; while let n = v?.presentedViewController, !n.isBeingDismissed { v = n }; return v }
-    static func pick(_ t: String, _ list: [String], _ f: @escaping (String) -> Void) { let a = UIAlertController(title: t, message: nil, preferredStyle: .alert); for n in list { a.addAction(UIAlertAction(title: n, style: .default) { _ in f(n) }) }; a.addAction(UIAlertAction(title: "닫기", style: .cancel)); top?.present(a, animated: true) }
-    static func name(_ t: String, _ m: String, _ f: @escaping (String) -> Void) { let a = UIAlertController(title: t, message: m, preferredStyle: .alert); a.addTextField { $0.placeholder = "예: 겨울 카페" }; a.addAction(UIAlertAction(title: "닫기", style: .cancel)); a.addAction(UIAlertAction(title: "저장", style: .default) { _ in let n = String((a.textFields?[0].text ?? "").trimmingCharacters(in: .whitespaces).prefix(8)); if !n.isEmpty { f(n) } }); top?.present(a, animated: true) }
+    /// 앞의 창이 완전히 닫힌 뒤에 띄운다. iOS 15에선 닫히는 중에 띄우면 조용히 무시된다
+    private static func show(_ a: UIAlertController, _ no: @escaping () -> Void, _ left: Int = 30) {
+        if let t = top, t.presentedViewController == nil { t.present(a, animated: true) } else if left > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { show(a, no, left - 1) } } else { no() }
+    }
+    static func pick(_ t: String, _ list: [String], no: @escaping () -> Void = {}, _ f: @escaping (String) -> Void) { let a = UIAlertController(title: t, message: nil, preferredStyle: .alert); for n in list { a.addAction(UIAlertAction(title: n, style: .default) { _ in f(n) }) }; a.addAction(UIAlertAction(title: "닫기", style: .cancel) { _ in no() }); show(a, no) }
+    static func name(_ t: String, _ m: String, no: @escaping () -> Void = {}, _ f: @escaping (String) -> Void) { let a = UIAlertController(title: t, message: m, preferredStyle: .alert); a.addTextField { $0.placeholder = "예: 겨울 카페" }; a.addAction(UIAlertAction(title: "닫기", style: .cancel) { _ in no() }); a.addAction(UIAlertAction(title: "저장", style: .default) { _ in let n = String((a.textFields?[0].text ?? "").trimmingCharacters(in: .whitespaces).prefix(8)); if n.isEmpty { no() } else { f(n) } }); show(a, no) }
 }
 
 #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)

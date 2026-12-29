@@ -33,11 +33,13 @@ final class Camera: NSObject, ObservableObject {
     weak var layer: CAMetalLayer?
     private var tone: Tone?, toneAt = 0.0, last: CVPixelBuffer?, paint = Engine.Paint(), previewSide = 0
     var onSlow: ((Double) -> Void)?
-    private var count = 0, scale = 1.0
+    private var count = 0, scale = 1.0, hushed = false
+    /// 센서를 돌린 뒤 실제 장면이 바란 방향으로 오는지 확인할 값
+    private var checkWide: Bool?, checkAt = 0.0
 
     /// 찍는 중인 사진들. work 줄에서만 읽고 쓴다
     private final class Job { let tone: Tone?, side: Int, done: (Shot?) -> Void; var lit = false, sent = false; init(_ t: Tone?, _ s: Int, _ d: @escaping (Shot?) -> Void) { tone = t; side = s; done = d } }
-    private var waiting: [Int64: Job] = [:], wantOn = false, wantFront = false
+    private var waiting: [Int64: Job] = [:], wantOn = false, wantFront = false, swapWide = false
     var willShoot: (() -> Void)?
 
     override init() {
@@ -48,7 +50,7 @@ final class Camera: NSObject, ObservableObject {
 
     // MARK: 켜고 끄기
     func start(front f: Bool) {
-        startMotion()
+        startMotion(); frames.async { self.hushed = false }
         #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
         if Mock.on { startMock(f); return }
         #endif
@@ -59,6 +61,8 @@ final class Camera: NSObject, ObservableObject {
         default: state = .denied
         }
     }
+    /// 앱이 뒤로 가면 화면 그리기를 바로 멈춘다. 뒤에서 그래픽 칩을 쓰면 iOS가 막는다. 찍는 중인 사진은 계속 받는다
+    func hush() { frames.sync { hushed = true } }
     func stop() { motion.stopAccelerometerUpdates(); work.async { self.wantOn = false; self.settle() } }
     func flip(to f: Bool) {
         #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
@@ -88,6 +92,7 @@ final class Camera: NSObject, ObservableObject {
     }
 
     private func configure() {
+        // 1) 어떤 카메라를 쓸지부터 확정한다. 사진 크기와 색은 이게 끝나야 맞는 값을 읽을 수 있다
         session.beginConfiguration()
         session.automaticallyConfiguresCaptureDeviceForWideColor = false
         if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
@@ -103,19 +108,24 @@ final class Camera: NSObject, ObservableObject {
         }
         let wide = Camera.wideFormats(d)
         if !wide.isEmpty, session.canSetSessionPreset(.inputPriority) { session.sessionPreset = .inputPriority }
-        guard (try? d.lockForConfiguration()) != nil else { session.commitConfiguration(); device = nil; return }
+        session.commitConfiguration()
+        // 2) 그 카메라의 형식·색·밝기
+        guard (try? d.lockForConfiguration()) != nil else { device = nil; return }
         if let f = wide.max(by: { Camera.most($0) < Camera.most($1) }) { d.activeFormat = f }
         if d.activeFormat.supportedColorSpaces.contains(.sRGB) { d.activeColorSpace = .sRGB }
         d.isSubjectAreaChangeMonitoringEnabled = true
         d.setExposureTargetBias(clamp(bias, d.minExposureTargetBias, d.maxExposureTargetBias), completionHandler: nil)
         d.unlockForConfiguration()
+        // 3) 확정된 형식에 맞춰 사진 크기와 방향
+        session.beginConfiguration()
         // 화면 크기에 맞는 장면만 받는다(빠르고, 초점·노출도 빨리 맞는다)
         video.automaticallyConfiguresOutputBufferDimensions = false; video.deliversPreviewSizedOutputBuffers = true
         photo.maxPhotoQualityPrioritization = .quality
         if #available(iOS 16.0, *) { if let m = Camera.sizes(d.activeFormat).last { photo.maxPhotoDimensions = m } } else { photo.isHighResolutionCaptureEnabled = true }
         if #available(iOS 17.0, *) {
-            if photo.isZeroShutterLagSupported { photo.isZeroShutterLagEnabled = true }
-            if photo.isResponsiveCaptureSupported { photo.isResponsiveCaptureEnabled = true }
+            let z = photo.isZeroShutterLagSupported, q = z && photo.isResponsiveCaptureSupported
+            if !q { photo.isResponsiveCaptureEnabled = false }
+            photo.isZeroShutterLagEnabled = z; if q { photo.isResponsiveCaptureEnabled = true }
         }
         rotate()
         session.commitConfiguration()
@@ -126,7 +136,7 @@ final class Camera: NSObject, ObservableObject {
         var list = [1.0, 2.0].filter { $0 >= low - 0.01 && $0 <= high }; if low < 0.95 { list.insert(low, at: 0) }
         if list.isEmpty { list = [low] }
         setZoom(list.contains(1) ? 1 : low)
-        frames.async { self.tone = nil }
+        frames.async { self.tone = nil; self.checkWide = nil }
         let flash = photo.supportedFlashModes.contains(.on), big: Bool = { if #available(iOS 16.0, *) { return Camera.sizes(d.activeFormat).count > 1 }; return false }()
         DispatchQueue.main.async { self.stops = list; self.canFlash = flash; self.canBig = big; self.hasSensorWide = !wide.isEmpty; self.sensorWide = false }
     }
@@ -162,17 +172,23 @@ final class Camera: NSObject, ObservableObject {
         }
     }
     /// 세로로 든 채 가로로(또는 그 반대로) 찍기. 되는 센서에서만 센서를 돌린다
-    func setSensorWide(_ on: Bool) {
+    func setSensorWide(_ on: Bool) { work.async { self.turnSensor(on) } }
+    private func turnSensor(_ on: Bool) {
         #if !targetEnvironment(macCatalyst)
         if #available(iOS 26.0, *) {
-            work.async { [self] in
-                guard let d = device, front, d.activeFormat.supportedDynamicAspectRatios.contains(.ratio4x3) else { return }
-                let want: AVCaptureDevice.AspectRatio = on ? .ratio4x3 : .ratio3x4
-                if d.dynamicAspectRatio != want, (try? d.lockForConfiguration()) != nil { d.setDynamicAspectRatio(want, completionHandler: nil); d.unlockForConfiguration() }
-                DispatchQueue.main.async { self.sensorWide = on }
-            }
+            guard let d = device, front, d.activeFormat.supportedDynamicAspectRatios.contains(.ratio4x3), d.activeFormat.supportedDynamicAspectRatios.contains(.ratio3x4) else { return }
+            let want: AVCaptureDevice.AspectRatio = on != swapWide ? .ratio4x3 : .ratio3x4
+            if d.dynamicAspectRatio != want { guard (try? d.lockForConfiguration()) != nil else { return }; d.setDynamicAspectRatio(want, completionHandler: nil); d.unlockForConfiguration() }
+            frames.async { self.checkWide = on; self.checkAt = CACurrentMediaTime() + 0.8 }
+            DispatchQueue.main.async { self.sensorWide = on }
         }
         #endif
+    }
+    /// 애플 문서에 4:3이 센서 기준인지 화면 기준인지 적혀 있지 않다. 들어온 장면이 바란 방향과 반대면 한 번만 뒤집어서 맞춘다
+    private func checkSensor(_ b: CVPixelBuffer, _ t: Double) {
+        guard let on = checkWide, t > checkAt else { return }
+        checkWide = nil; let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b)
+        if W != H, (W > H) != on { work.async { if !self.swapWide { self.swapWide = true; self.turnSensor(on) } } }
     }
 
     // MARK: 줌·초점·밝기
@@ -241,10 +257,11 @@ final class Camera: NSObject, ObservableObject {
     /// 한 장이 완전히 끝났다. 미뤄 둔 끄기·앞뒤 바꾸기를 이때 한다
     private func close(_ id: Int64) { guard let j = waiting.removeValue(forKey: id) else { return }; if !j.sent { j.done(nil) }; settle() }
     /// 필터 고르는 동그라미에 쓸 지금 장면
-    func snapshot(_ f: @escaping (CVPixelBuffer?, Tone?) -> Void) { frames.async { f(self.last, self.tone) } }
+    func snapshot(_ f: @escaping (CVPixelBuffer?, Tone?) -> Void) { frames.async { f(self.hushed ? nil : self.last, self.tone) } }
 
     private func frame(_ b: CVPixelBuffer) {
-        let t = CACurrentMediaTime()
+        guard !hushed else { return }
+        let t = CACurrentMediaTime(); checkSensor(b, t)
         if t - toneAt > 0.25 || tone == nil { if let m = Engine.measure(b) { tone = m.mixed(from: tone, 0.3) }; toneAt = t }
         last = b
         if let l = layer { Engine.shared.present(b, l, tone, paint) }

@@ -9,11 +9,13 @@ let gold = Color(red: 1, green: 0.84, blue: 0.04)
 /// 카메라 화면. 손가락 동작과 볼륨 버튼도 여기서 받는다
 struct Finder: UIViewRepresentable {
     let cam: Camera
+    /// 다른 창이 위에 떠 있을 땐 볼륨 버튼으로 찍지 않는다
+    var active = true
     var tap: (CGPoint) -> Void, move: (CGSize, CGFloat, CGPoint, Bool) -> Void, press: () -> Void
 
     final class Pane: UIView, UIGestureRecognizerDelegate {
         var scale = 1.0 { didSet { setNeedsLayout() } }
-        var me: Finder!
+        var me: Finder!, keys: UIInteraction?
         private var shift = CGSize.zero, grow: CGFloat = 1, at = CGPoint.zero
         override class var layerClass: AnyClass { CAMetalLayer.self }
         var metal: CAMetalLayer { layer as! CAMetalLayer }
@@ -39,11 +41,16 @@ struct Finder: UIViewRepresentable {
         for g in [UITapGestureRecognizer(target: v, action: #selector(Pane.onTap)), UIPanGestureRecognizer(target: v, action: #selector(Pane.onPan)), UIPinchGestureRecognizer(target: v, action: #selector(Pane.onPinch))] { g.delegate = v; v.addGestureRecognizer(g) }
         cam.layer = v.metal; cam.onSlow = { [weak v] s in v?.scale = s }
         #if !targetEnvironment(macCatalyst)
-        if #available(iOS 17.2, *) { v.addInteraction(AVCaptureEventInteraction { [weak v] e in if e.phase == .ended { v?.me.press() } }) }
+        if #available(iOS 17.2, *) { let k = AVCaptureEventInteraction { [weak v] e in if e.phase == .ended { v?.me.press() } }; v.keys = k; v.addInteraction(k) }
         #endif
         return v
     }
-    func updateUIView(_ v: Pane, context: Context) { v.me = self }
+    func updateUIView(_ v: Pane, context: Context) {
+        v.me = self
+        #if !targetEnvironment(macCatalyst)
+        if #available(iOS 17.2, *) { (v.keys as? AVCaptureEventInteraction)?.isEnabled = active }
+        #endif
+    }
 }
 
 /// 화면 옆의 세로 막대

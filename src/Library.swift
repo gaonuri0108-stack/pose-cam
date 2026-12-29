@@ -35,7 +35,7 @@ struct Library: View {
             }
         }
         .foregroundColor(.white).background(Color.black.ignoresSafeArea())
-        .sheet(isPresented: $adding, onDismiss: { let u = got; got = []; if !u.isEmpty { Ask.pick("어느 폴더에 넣을까요?", Store.folders) { s.add(u, to: $0) } } }) { Picker(limit: 0) { u in got = u; adding = false }.ignoresSafeArea() }
+        .sheet(isPresented: $adding, onDismiss: { let u = got; got = []; if !u.isEmpty { Ask.pick("어느 폴더에 넣을까요?", Store.folders, no: { for x in u { try? FileManager.default.removeItem(at: x) } }) { s.add(u, to: $0) } } }) { Picker(limit: 0) { u in got = u; adding = false }.ignoresSafeArea() }
         .alert("사진 \(marked.count)장을 지울까요?", isPresented: $sure) { Button("지우기", role: .destructive) { s.remove(marked); marked = []; picking = false }; Button("취소", role: .cancel) {} } message: { Text("이 앱의 레퍼런스에서만 지워져요. 아이폰 사진 앱은 그대로예요.") }
     }
     private func chips(_ list: [String], _ now: Binding<String>, _ count: ((String) -> Int)?) -> some View {

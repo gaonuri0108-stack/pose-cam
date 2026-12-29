@@ -11,7 +11,9 @@ import UniformTypeIdentifiers
 final class Engine {
     static let shared = Engine()
     let dev: MTLDevice, queue: MTLCommandQueue, pipe: MTLRenderPipelineState
-    private var cache: CVMetalTextureCache!
+    /// 화면용과 저장용을 따로 둔다. 서로 다른 줄에서 동시에 쓰기 때문이다
+    private var live: CVMetalTextureCache!, cache: CVMetalTextureCache!
+    private let lock = NSLock()
     private let gate = DispatchSemaphore(value: 2)
     /// 최근 한 장을 그리는 데 걸린 시간(초). 느린 폰에서 화면 크기를 줄일 때 쓴다
     private(set) var cost = 0.0
@@ -43,10 +45,10 @@ final class Engine {
         let lib = try! dev.makeLibrary(source: Engine.source, options: nil), d = MTLRenderPipelineDescriptor()
         d.vertexFunction = lib.makeFunction(name: "vs"); d.fragmentFunction = lib.makeFunction(name: "fs"); d.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipe = try! dev.makeRenderPipelineState(descriptor: d)
-        CVMetalTextureCacheCreate(nil, nil, dev, nil, &cache)
+        CVMetalTextureCacheCreate(nil, nil, dev, nil, &live); CVMetalTextureCacheCreate(nil, nil, dev, nil, &cache)
     }
 
-    private func texture(_ b: CVPixelBuffer) -> (MTLTexture, CVMetalTexture)? {
+    private func texture(_ b: CVPixelBuffer, _ cache: CVMetalTextureCache) -> (MTLTexture, CVMetalTexture)? {
         var t: CVMetalTexture?
         CVMetalTextureCacheCreateTextureFromImage(nil, cache, b, [kCVMetalTextureUsage: MTLTextureUsage([.shaderRead, .renderTarget]).rawValue] as CFDictionary, .bgra8Unorm, CVPixelBufferGetWidth(b), CVPixelBufferGetHeight(b), 0, &t)
         guard let t = t, let m = CVMetalTextureGetTexture(t) else { return nil }
@@ -70,7 +72,8 @@ final class Engine {
     /// 카메라 한 장면을 화면에 바로 그린다. 밀리면 버린다
     func present(_ b: CVPixelBuffer, _ layer: CAMetalLayer, _ tone: Tone?, _ p: Paint) {
         guard gate.wait(timeout: .now()) == .success else { return }
-        guard let (src, keep) = texture(b), let cb = queue.makeCommandBuffer(), layer.drawableSize.width > 1, let d = layer.nextDrawable() else { gate.signal(); return }
+        CVMetalTextureCacheFlush(live, 0)
+        guard let (src, keep) = texture(b, live), let cb = queue.makeCommandBuffer(), layer.drawableSize.width > 1, let d = layer.nextDrawable() else { gate.signal(); return }
         encode(cb, src, d.texture, tone, p, grainCell: cell(d.texture.width, d.texture.height)); cb.present(d)
         cb.addCompletedHandler { [self] c in _ = keep; cost = cost * 0.9 + (c.gpuEndTime - c.gpuStartTime) * 0.1; gate.signal() }
         cb.commit()
@@ -78,9 +81,11 @@ final class Engine {
 
     /// 원본 화소 그대로 필터를 입힌 새 그림을 만든다
     func render(_ b: CVPixelBuffer, _ w: Int, _ h: Int, _ tone: Tone?, _ p: Paint) -> CVPixelBuffer? {
-        guard let out = Engine.buffer(w, h), let (src, k1) = texture(b), let (dst, k2) = texture(out), let cb = queue.makeCommandBuffer() else { return nil }
+        guard let out = Engine.buffer(w, h) else { return nil }
+        lock.lock(); let a = texture(b, cache), z = texture(out, cache); lock.unlock()
+        guard let (src, k1) = a, let (dst, k2) = z, let cb = queue.makeCommandBuffer() else { return nil }
         encode(cb, src, dst, tone, p, grainCell: cell(w, h)); cb.commit(); cb.waitUntilCompleted(); _ = (k1, k2)
-        CVMetalTextureCacheFlush(cache, 0); return cb.status == .completed ? out : nil
+        lock.lock(); CVMetalTextureCacheFlush(cache, 0); lock.unlock(); return cb.status == .completed ? out : nil
     }
 
     // MARK: 그림 옮기기
