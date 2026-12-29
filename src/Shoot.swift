@@ -51,7 +51,7 @@ struct ShootView: View {
                     Spacer(minLength: 0).allowsHitTesting(false)
                     if shown { strip.frame(height: Plan.strip).background(shade(m.covers)).transition(.opacity) }
                     VStack(spacing: 0) {
-                        HStack(spacing: 8) { tab("레퍼런스", "ref"); tab("필터", "look") }.frame(height: 34)
+                        HStack(spacing: 8) { tab("레퍼런스", "ref"); tab("필터", "look"); Button { sheet = .album } label: { Text("사진 보정").font(.system(size: 15, weight: .bold)).foregroundColor(Color(white: 0.68)).padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle()) } }.frame(height: 34)
                         shutter.padding(.bottom, 10)
                     }.frame(height: Plan.foot).background(shade(m.under > 0).ignoresSafeArea())
                 }
@@ -224,6 +224,7 @@ struct ShootView: View {
         if n == "ref", let r = s.refs.first(where: { $0.shape == (e["SHAPE"] ?? "세로") }) { s.choose(r) }
         if n == "lib" { cover = .lib }
         if n == "edit" { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { press(); DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let t = s.shots.first { cover = .edit(.taken(t)) } } } }
+        if n == "batch" { let u = (0..<3).map { k -> URL in let t = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); try? (k < s.refs.count ? (try? Data(contentsOf: s.refs[k].full)) : Mock.data)?.write(to: t); return t }; cover = .edit(.album(u)) }
         if n == "look" { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { focus(CGPoint(x: 0.5, y: 0.4)) } }
         if let f = e["OUT"] { DispatchQueue.main.asyncAfter(deadline: .now() + (Double(e["WAIT"] ?? "") ?? 4)) { Demo.save(f) } }
         #endif
@@ -272,15 +273,13 @@ struct ShootView: View {
     }
     private static let small = DispatchQueue(label: "icons", qos: .userInitiated)
     /// 사진을 받는 사이에 창을 닫았으면 받은 파일은 버린다
-    private func pick(_ k: Sheet) -> some View { Picker(limit: k == .album ? 1 : k == .ref ? 0 : 10) { u in guard sheet == k else { return Ask.toss(u) }; got = u.isEmpty ? nil : (k, u); sheet = nil } }
+    private func pick(_ k: Sheet) -> some View { Picker(limit: k == .album ? Edit.most : k == .ref ? 0 : 10) { u in guard sheet == k else { return Ask.toss(u) }; got = u.isEmpty ? nil : (k, u); sheet = nil } }
     /// 앨범 창이 완전히 닫힌 뒤에 이어서 한다
     private func picked() {
         guard let (k, u) = got else { if cover == nil { cam.start(front: s.p.front) }; return }
         got = nil
         if k == .album {
-            let d = try? Data(contentsOf: u[0]); Ask.toss(u)
-            guard let d = d else { cam.start(front: s.p.front); return s.say("사진을 열 수 없어요") }
-            cam.stop(); asking = true; Ask.ready { asking = false; cover = .edit(.album(d)) }; return
+            cam.stop(); asking = true; Ask.ready { asking = false; cover = .edit(.album(u)) }; return
         }
         cam.start(front: s.p.front); asking = true; let toss = { asking = false; Ask.toss(u) }
         if k == .ref { Ask.pick("어느 폴더에 넣을까요?", Store.folders, no: toss) { asking = false; s.add(u, to: $0) } }

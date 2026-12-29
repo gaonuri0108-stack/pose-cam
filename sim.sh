@@ -7,7 +7,7 @@ shoot(){ n=$1; u=$2; shift 2; xcrun simctl terminate $u com.posecam.app 2>/dev/n
 for d in ${1:-iPhone-17 iPhone-SE-3rd-generation}; do
   u=$(xcrun simctl create t-$d com.apple.CoreSimulator.SimDeviceType.$d $RT) || continue
   xcrun simctl boot $u; xcrun simctl bootstatus $u -b >/dev/null; xcrun simctl install $u $A; xcrun simctl privacy $u grant photos-add com.posecam.app
-  W=20 shoot $d-ref $u SIMCTL_CHILD_SCENE=ref SIMCTL_CHILD_STILL=1; shoot $d-look $u SIMCTL_CHILD_SCENE=look SIMCTL_CHILD_STILL=1; shoot $d-start $u SIMCTL_CHILD_SCENE=ref; shoot $d-tall $u SIMCTL_CHILD_SCENE=look SIMCTL_CHILD_RATIO=16:9 SIMCTL_CHILD_STILL=1; shoot $d-wide $u SIMCTL_CHILD_WIDE=1 SIMCTL_CHILD_RATIO=4:3 SIMCTL_CHILD_FRONT=1; shoot $d-lib $u SIMCTL_CHILD_SCENE=lib; sleep 12; xcrun simctl io $u screenshot shots/$d-lib2.png; W=12 shoot $d-edit $u SIMCTL_CHILD_SCENE=edit
+  W=20 shoot $d-ref $u SIMCTL_CHILD_SCENE=ref SIMCTL_CHILD_STILL=1; shoot $d-look $u SIMCTL_CHILD_SCENE=look SIMCTL_CHILD_STILL=1; shoot $d-start $u SIMCTL_CHILD_SCENE=ref; W=10 shoot $d-batch $u SIMCTL_CHILD_SCENE=batch; shoot $d-tall $u SIMCTL_CHILD_SCENE=look SIMCTL_CHILD_RATIO=16:9 SIMCTL_CHILD_STILL=1; shoot $d-wide $u SIMCTL_CHILD_WIDE=1 SIMCTL_CHILD_RATIO=4:3 SIMCTL_CHILD_FRONT=1; shoot $d-lib $u SIMCTL_CHILD_SCENE=lib; sleep 12; xcrun simctl io $u screenshot shots/$d-lib2.png; W=12 shoot $d-edit $u SIMCTL_CHILD_SCENE=edit
   xcrun simctl spawn $u log show --last 3m --predicate 'process == "PoseCam" AND messageType >= error' --style compact 2>/dev/null | tail -40 > shots/$d.log; xcrun simctl shutdown $u
 done
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep PoseCam && cp ~/Library/Logs/DiagnosticReports/PoseCam* shots/; ls -la shots

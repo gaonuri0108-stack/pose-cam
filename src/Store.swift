@@ -164,6 +164,27 @@ final class Store: ObservableObject {
             }
         }
     }
+    /// 앨범 사진 여러 장에 같은 필터를 입혀 차례로 저장한다. step과 done은 화면 쪽 줄에서 부른다
+    func develop(_ list: [(URL, Double)], _ p: Engine.Paint, stop: @escaping () -> Bool, step: @escaping (Int) -> Void, done: @escaping (Int, Int, Bool) -> Void) {
+        let hold = Hold(); var ok = 0, bad = 0
+        func next(_ i: Int) {
+            guard i < list.count, !stop() else { hold.end(); return done(ok, bad, false) }
+            // 다른 앱에 가 있으면 그래픽 칩을 쓸 수 없다. 돌아올 때까지 기다린다
+            if Engine.shared.away { return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { next(i) } }
+            line.async {
+                let o = autoreleasepool { (try? Data(contentsOf: list[i].0)).flatMap { self.develop($0, ratio: nil, tone: nil, look: p.look, amt: p.amt, ev: list[i].1, grain: p.grain) } }
+                DispatchQueue.main.async {
+                    guard let o = o else { if Engine.shared.away { return next(i) }; bad += 1; return next(i + 1) }
+                    Store.toAlbum(o) { y in
+                        if y { ok += 1; step(i); return next(i + 1) }
+                        if !Store.testing, [.denied, .restricted].contains(PHPhotoLibrary.authorizationStatus(for: .addOnly)) { hold.end(); return done(ok, list.count - ok, true) }
+                        bad += 1; next(i + 1)
+                    }
+                }
+            }
+        }
+        next(0)
+    }
     func mark(_ t: Taken) { if let i = taken.firstIndex(where: { $0.id == t.id }) { taken[i] = t; save(taken, "taken") } }
     /// 가짜 장면으로 시험하는 중인지
     static let testing: Bool = {
