@@ -7,7 +7,7 @@ struct ShootView: View {
     @StateObject var cam = Camera()
     @Environment(\.scenePhase) private var phase
     @State private var spot0: Spot?; @State private var zoom0: Double?; @State private var aim: CGPoint?; @State private var aimNo = 0; @State private var left = 0; @State private var clock: Timer?; @State private var blink = false; @State private var glow = false; @State private var icons: [String: UIImage] = [:]
-    @State private var plan = Plan(); @State private var awake = false; @State private var wakeNo = 0; @State private var holding = false; @State private var settled = false
+    @State private var plan = Plan(); @State private var awake = false; @State private var wakeNo = 0; @State private var holding = false; @State private var settled = false; @State private var last: Prefs?
     @State private var got: (Sheet, [URL])?; @State private var asking = false
     /// 위에 다른 창이 없어서 찍어도 되는 상태
     private var free: Bool { sheet == nil && cover == nil && !asking }
@@ -60,9 +60,9 @@ struct ShootView: View {
         }
         .foregroundColor(.white).background(Color.black.ignoresSafeArea())
         .overlay(Color.white.ignoresSafeArea().opacity(glow ? 1 : 0).allowsHitTesting(false))
-        .onAppear { s.settle(); cam.willShoot = { blink = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) { withAnimation(.easeOut(duration: 0.16)) { blink = false } } }; apply(); cam.start(front: s.p.front); demo(); settle() }
-        .onChange(of: phase) { p in if p == .active { s.settle() }; if p == .active, cover == nil { cam.start(front: s.p.front) } else if p == .background { stopClock(); cam.hush(); cam.stop() } }
-        .onChange(of: s.p) { [old = s.p] p in apply(); if (p.op, p.amt, p.ev, p.look, p.tab) != (old.op, old.amt, old.ev, old.look, old.tab) || (p.open && !old.open) { wake() } }.onChange(of: s.ref) { _ in apply(); wake() }.onChange(of: stage) { v in cam.setSensorWide(v > 1.05) }.onChange(of: cam.hasSensorWide) { _ in cam.setSensorWide(stage > 1.05) }
+        .onAppear { last = s.p; s.settle(); cam.willShoot = { blink = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) { withAnimation(.easeOut(duration: 0.16)) { blink = false } } }; apply(); cam.start(front: s.p.front); demo(); settle() }
+        .onChange(of: phase) { p in if p != .active { holding = false }; if p == .active { s.settle() }; if p == .active, cover == nil { cam.start(front: s.p.front) } else if p == .background { stopClock(); cam.hush(); cam.stop() } }
+        .onChange(of: s.p) { _ in apply(); stir() }.onChange(of: s.ref) { _ in apply(); wake() }.onChange(of: stage) { v in cam.setSensorWide(v > 1.05) }.onChange(of: cam.hasSensorWide) { _ in cam.setSensorWide(stage > 1.05) }
         .onChange(of: s.p.tab) { _ in drawIcons() }.onChange(of: cam.state) { v in if v == .on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { drawIcons() } } }.onChange(of: s.p.front) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { drawIcons() } }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AVCaptureDeviceSubjectAreaDidChangeNotification"))) { _ in cam.sceneMoved() }
         .onChange(of: free) { f in if !f { stopClock() } }
@@ -79,12 +79,18 @@ struct ShootView: View {
     private func settle() {
         guard !settled else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            if settled { return }
             var shut = plan.covers
             #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
             if Mock.still { shut = false }
             #endif
             if shut { s.p.open = false }; settled = true
         }
+    }
+    /// 값을 만졌거나 줄을 새로 열었으면 막대를 보여 준다. 줄을 닫을 때는 보이지 않는다
+    private func stir() {
+        let p = s.p, o = last; last = p; guard let o = o else { return }
+        if (p.op, p.amt, p.ev, p.look, p.tab) != (o.op, o.amt, o.ev, o.look, o.tab) || (p.open && !o.open) { wake() }
     }
     private func shade(_ on: Bool) -> some View { Color.black.opacity(on ? 0.45 : 0) }
     private var strip: some View { Group { if s.p.tab == "ref" { refStrip } else { LookStrip(names: s.names, now: $s.p.look, icons: icons, make: { sheet = .tone }, drop: s.dropLook, mine: Set(s.looks.keys)) } } }
@@ -134,7 +140,7 @@ struct ShootView: View {
 
     // MARK: 가운데
     private func finder(_ m: Plan) -> some View {
-        let z = m.size, low = m.under + (s.p.open && m.covers ? Plan.strip - m.gap : 0), clear = Double(z.height) - m.over - low
+        let z = m.size, low = m.under + (s.p.open && settled && m.covers ? Plan.strip - m.gap : 0), clear = Double(z.height) - m.over - low
         return ZStack {
             Finder(cam: cam, active: free, tap: { p in if !tuck() { focus(p); wake() } }, move: { d, k, c, end in drag(d, k, c, end, z) }, press: press)
             if let r = s.ref { ghost(r, z) }
@@ -142,7 +148,7 @@ struct ShootView: View {
             if let a = aim { Rectangle().stroke(gold, lineWidth: 1.3).frame(width: 74, height: 74).position(x: a.x * z.width, y: a.y * z.height).allowsHitTesting(false).transition(.opacity) }
             if left > 0 { Text("\(left)").font(.system(size: 110, weight: .thin)).shadow(radius: 8).rotationEffect(turn).allowsHitTesting(false) }
             Color.black.opacity(blink ? 0.85 : 0).allowsHitTesting(false)
-            if awake || (s.p.open && m.covers) { HStack {
+            if awake || (s.p.open && settled && m.covers) { HStack {
                 if !s.p.open { Color.clear.frame(width: 44, height: 1).allowsHitTesting(false) } else if s.p.tab == "ref" { if s.ref != nil { SideBar(title: "레퍼런스", value: $s.p.op, range: 0...0.9, turn: turn, room: clear, hold: hold) } } else if s.look(s.p.look) != nil { SideBar(title: "필터 세기", value: $s.p.amt, range: 0.2...1.5, zero: 1, turn: turn, room: clear, hold: hold) }
                 Spacer()
                 SideBar(title: "밝기", value: $s.p.ev, range: -1...1, zero: 0, turn: turn, room: clear, hold: hold)
@@ -194,7 +200,7 @@ struct ShootView: View {
     }
     private var row: [Ref] { let a = s.shown; if let r = s.ref, !a.contains(r) { return [r] + a }; return a }
     private func tool(_ n: String, _ t: String) -> some View { VStack(spacing: 6) { Image(systemName: n).font(.system(size: 17)); Text(t).font(.system(size: 11)) }.frame(width: 50, height: 66).background(Color(white: 0.12)).clipShape(RoundedRectangle(cornerRadius: 8)) }
-    private func tab(_ t: String, _ k: String) -> some View { Button { withAnimation(.easeOut(duration: 0.18)) { if s.p.tab == k { s.p.open.toggle() } else { s.p.tab = k; s.p.open = true } }; wake() } label: { Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(s.p.tab == k ? (s.p.open ? gold : .white) : Color(white: 0.68)).padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle()) } }
+    private func tab(_ t: String, _ k: String) -> some View { Button { withAnimation(.easeOut(duration: 0.18)) { if s.p.tab == k { s.p.open.toggle() } else { s.p.tab = k; s.p.open = true } }; settled = true } label: { Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(s.p.tab == k ? (s.p.open ? gold : .white) : Color(white: 0.68)).padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle()) } }
     private var shutter: some View {
         HStack {
             Button { cam.stop(); if let t = s.shots.first { cover = .edit(.taken(t)) } else { sheet = .album } } label: {
