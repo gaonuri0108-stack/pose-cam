@@ -54,6 +54,8 @@ final class Store: ObservableObject {
         p = Store.load("prefs") ?? Prefs(); looks = Store.load("looks") ?? [:]; spots = Store.load("spots") ?? [:]; own = Store.load("own") ?? []; hidden = Store.load("hidden") ?? []
         // 예전 버전은 처음부터 필터가 켜져 있었다. 새 버전을 처음 열 때 한 번만 기본 카메라 그대로로 돌린다
         if !UserDefaults.standard.bool(forKey: "plain1") { UserDefaults.standard.set(true, forKey: "plain1"); if p.look == "재원" { p.look = "없음"; save(p, "prefs") } }
+        // 레퍼런스는 새로 열면 풀리므로 거기에 딸린 설정도 푼다
+        if p.ratio == "사진" { p.ratio = "4:3" }; if p.look == "사진처럼" { p.look = "없음" }
         for d in ["refs/t", "shots", "looks"] { try? FileManager.default.createDirectory(at: Store.docs.appendingPathComponent(d), withIntermediateDirectories: true) }
         refs = own.reversed() + bundled.filter { !hidden.contains($0.id) }
         taken = (Store.load("taken") ?? []).filter { FileManager.default.fileExists(atPath: $0.original.path) }
@@ -65,7 +67,7 @@ final class Store: ObservableObject {
     // MARK: 레퍼런스
     var shown: [Ref] { refs.filter { (p.folder == "전체" || $0.folder == p.folder) && (p.shape == "전체" || $0.shape == p.shape) } }
     /// 사진을 골라도 비율은 그대로 둔다(3:4 = 기본 카메라 1배와 같은 넓이). "사진 그대로"는 비율 버튼에서 고른 그 사진에만 쓴다
-    func choose(_ r: Ref?) { ref = r; spot = r.flatMap { spots[$0.id] } ?? Spot(); if p.ratio == "사진" { p.ratio = "4:3" } }
+    func choose(_ r: Ref?) { ref = r; spot = r.flatMap { spots[$0.id] } ?? Spot(); if p.ratio == "사진" { p.ratio = "4:3" }; if r == nil, p.look == "사진처럼" { p.look = "없음" } }
     func keepSpot() { if let r = ref { spots[r.id] = spot; save(spots, "spots") } }
     func add(_ list: [URL], to folder: String) {
         line.async {
@@ -103,11 +105,11 @@ final class Store: ObservableObject {
     func look(_ n: String, ref id: String? = nil) -> Look? {
         if n == "없음" { return nil }
         if n == "사진처럼" {
-            guard let r = refs.first(where: { $0.id == id ?? ref?.id }) else { return Look.base[0].1 }
+            guard let r = refs.first(where: { $0.id == id ?? ref?.id }) else { return nil }
             if likeRef?.0 != r.id, let d = try? Data(contentsOf: r.thumb), let b = Engine.open(d), let t = Engine.measure(b), let l = Look(from: [t]) { likeRef = (r.id, l) }
-            return likeRef?.0 == r.id ? likeRef!.1 : Look.base[0].1
+            return likeRef?.0 == r.id ? likeRef!.1 : nil
         }
-        return Look.base.first { $0.0 == n }?.1 ?? looks[n] ?? Look.base[0].1
+        return Look.base.first { $0.0 == n }?.1 ?? looks[n]
     }
     func addLook(_ name: String, from list: [URL]) {
         line.async {

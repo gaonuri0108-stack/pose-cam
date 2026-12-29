@@ -85,6 +85,8 @@ extension Look {
         let mid: ([Double?]) -> Double? = { a in let v = a.compactMap { $0 }.sorted(); return v.isEmpty ? nil : (v[(v.count - 1) >> 1] + v[v.count >> 1]) / 2 }
         let y = (0..<7).map { i in mid(list.map { $0.y[i] })! }
         self.init(y: y, c: (0..<6).map { i in mid(list.map { $0.c[i] }) }, sat: mid(list.map { $0.sat })!, top: clamp(y[6] + 0.087, 0.93, 0.985))
+        // 얼굴이 있는 사진으로 만들면 얼굴 밝기와 색도 잰 값으로
+        let k = list.compactMap { $0.k }; if let a = mid(k.map { $0.y }), let b = mid(k.map { $0.b }), let c = mid(k.map { $0.c }) { skin = a; face = [b, c]; max = 0.6; rk = 0.05 }
     }
 }
 
@@ -118,8 +120,8 @@ struct Plan {
             fl = [clamp(log2(log2(1 - goal * goal) / log2(1 - now * now)), 0, t.max ?? 0.7) * w, (t.back ?? 0) * w, k.x, k.v, k.r]
         }
         for i in 0..<6 { if let x = t.c[i], let q = m.c[i] { c[i] = clamp((x - q * S) * 0.85, -0.032, 0.032) * amt } }
-        if let f = m.k {
-            let tb = t.face?[0] ?? -0.046, tr = t.face?[1] ?? 0.046, w = clamp((f.y - 0.5) / 0.3, 0, 1)
+        if t.face != nil, let f = m.k {
+            let tb = t.face?[0] ?? f.b, tr = t.face?[1] ?? f.c, w = clamp((f.y - 0.5) / 0.3, 0, 1)
             let grow = pow(clamp(Double(lut[jsRound(f.y * 255)]) / max(f.y, 0.02), 0.8, 1.45), 0.8), on = (f.w ?? 1) * amt
             let (S1, c1) = (S, c), at = { (i: Int) in (i == 0 ? f.b : f.c) * S1 * grow + c1[2 + i] * (1 - w) + c1[4 + i] * w }
             sk = [1 + (clamp(tb / min(-0.012, at(0)), 0.5, 1.25) - 1) * 0.85 * on, 1 + (clamp(tr / max(0.014, at(1)), 0.6, t.rk != nil ? 1.18 : 1.5) - 1) * 0.85 * on]

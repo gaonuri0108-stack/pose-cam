@@ -70,8 +70,10 @@ final class Engine {
     private func encode(_ cb: MTLCommandBuffer, _ src: MTLTexture, _ out: MTLTexture, _ tone: Tone?, _ p: Paint, grainCell: Double) {
         let W = Double(src.width), H = Double(src.height), r = Double(out.width) / Double(out.height), cw = min(1, H * r / W), ch = min(1, W / r / H)
         let plan = p.look != nil && tone != nil ? Plan(tone!, p.look!, amt: p.amt) : Plan.flat
+        // 얼굴 자리와 크기를 잘린 그림 기준으로
+        let fx = (plan.fl[2] - (1 - cw) / 2) / cw, fy = (plan.fl[3] - (1 - ch) / 2) / ch, fr = clamp(plan.fl[4] * max(W, H) / max(W * cw, H * ch), 0.16, 0.36)
         let f = { (a: Double, b: Double, c: Double, d: Double) in SIMD4<Float>(Float(a), Float(b), Float(c), Float(d)) }
-        var u = [f((1 - cw) / 2, (1 - ch) / 2, cw, ch), f(plan.c[0], plan.c[1], plan.c[2], plan.c[3]), f(plan.c[4], plan.c[5], plan.sk[0], plan.sk[1]), f(plan.fl[0], plan.fl[1], plan.fl[4], r), f(plan.fl[2], plan.fl[3], plan.S, p.ev * 1.5), f(p.grain, grainCell, Double(out.width), Double(out.height))]
+        var u = [f((1 - cw) / 2, (1 - ch) / 2, cw, ch), f(plan.c[0], plan.c[1], plan.c[2], plan.c[3]), f(plan.c[4], plan.c[5], plan.sk[0], plan.sk[1]), f(plan.fl[0], plan.fl[1], fr, r), f(fx, fy, plan.S, p.ev * 1.5), f(p.grain, grainCell, Double(out.width), Double(out.height))]
         let d = MTLRenderPassDescriptor(); d.colorAttachments[0].texture = out; d.colorAttachments[0].loadAction = .dontCare; d.colorAttachments[0].storeAction = .store
         guard let e = cb.makeRenderCommandEncoder(descriptor: d) else { return }
         e.setRenderPipelineState(pipe); e.setVertexBytes(&u, length: 96, index: 0); e.setFragmentBytes(&u, length: 96, index: 0); e.setFragmentBytes(plan.lut, length: 1024, index: 1); e.setFragmentTexture(src, index: 0)
@@ -145,9 +147,9 @@ final class Engine {
                 if Y > 0.12, v > -0.005, u < 0.02, v < 0.16 { ys.append(Y); us.append(u); vs.append(v) }
             } }
             guard ys.count > 300 else { continue }
-            // 얼굴 자리는 가운데 3:4 안에서의 위치로 바꾼다
-            let w = min(Double(W), Double(H) * 0.75), h = min(Double(H), Double(W) / 0.75), mid = { (a: [Double]) in a.sorted()[a.count / 2] }
-            return Tone.Face(b: mid(us), c: mid(vs), y: mid(ys), x: clamp((all.midX * Double(W) - (Double(W) - w) / 2) / w, 0.1, 0.9), v: clamp((all.midY * Double(H) - (Double(H) - h) / 2) / h, 0.1, 0.9), r: clamp(max(all.width * Double(W) / w, all.height * Double(H) / h) * 0.9, 0.16, 0.36), w: 1)
+            // 자리는 장면 전체에서의 위치, 크기는 긴 쪽에 대한 비율. 잘라서 그릴 때 encode가 옮긴다
+            let mid = { (a: [Double]) in a.sorted()[a.count / 2] }
+            return Tone.Face(b: mid(us), c: mid(vs), y: mid(ys), x: all.midX, v: all.midY, r: max(all.width * Double(W), all.height * Double(H)) / Double(max(W, H)) * 0.9, w: 1)
         }
         return nil
     }
@@ -156,11 +158,11 @@ final class Engine {
     static func plain(_ b: CVPixelBuffer) -> Tone? {
         CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(b) else { return nil }
-        let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b), w = min(W, H * 3 / 4), h = min(H, W * 4 / 3)
+        let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b), lie = W > H, w = min(W, lie ? H * 4 / 3 : H * 3 / 4), h = min(H, lie ? W * 3 / 4 : W * 4 / 3)
         var src = vImage_Buffer(data: base + (H - h) / 2 * row + (W - w) / 2 * 4, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: row)
         var px = [UInt8](repeating: 0, count: 48 * 64 * 4)
         return px.withUnsafeMutableBytes { p -> Tone? in
-            var dst = vImage_Buffer(data: p.baseAddress!, height: 64, width: 48, rowBytes: 192)
+            var dst = vImage_Buffer(data: p.baseAddress!, height: lie ? 48 : 64, width: lie ? 64 : 48, rowBytes: lie ? 256 : 192)
             guard vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageEdgeExtend)) == kvImageNoError else { return nil }
             return Tone(bgra: p.bindMemory(to: UInt8.self).baseAddress!, stride: 192)
         }

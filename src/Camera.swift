@@ -33,7 +33,7 @@ final class Camera: NSObject, ObservableObject {
     weak var layer: CAMetalLayer?
     /// 필터가 없을 때 보이는 애플 기본 화면
     weak var glass: AVCaptureVideoPreviewLayer?
-    private var tone: Tone?, toneAt = 0.0, last: CVPixelBuffer?, paint = Engine.Paint(), previewSide = 0
+    private var tone: Tone?, toneAt = 0.0, last: CVPixelBuffer?, paint = Engine.Paint()
     var onSlow: ((Double) -> Void)?
     private var count = 0, scale = 1.0, hushed = false
     private let finder = DispatchQueue(label: "face", qos: .utility)
@@ -141,7 +141,7 @@ final class Camera: NSObject, ObservableObject {
         var list = [1.0, 2.0].filter { $0 >= low - 0.01 && $0 <= high }; if low < 0.95 { list.insert(low, at: 0) }
         if list.isEmpty { list = [low] }
         setZoom(list.contains(1) ? 1 : low)
-        frames.async { self.tone = nil; self.checkWide = nil }
+        frames.async { self.tone = nil; self.seen = nil; self.lookAt = 0; self.checkWide = nil }
         let flash = photo.supportedFlashModes.contains(.on), big: Bool = { if #available(iOS 16.0, *) { return Camera.sizes(d.activeFormat).count > 1 }; return false }()
         DispatchQueue.main.async { self.stops = list; self.canFlash = flash; self.canBig = big; self.hasSensorWide = !wide.isEmpty; self.sensorWide = false }
     }
@@ -242,7 +242,7 @@ final class Camera: NSObject, ObservableObject {
             guard deep != wantDeep else { return }; wantDeep = deep
             guard let d = device, (try? d.lockForConfiguration()) != nil else { return }; paintSpace(d); d.unlockForConfiguration()
         }
-        frames.async { self.paint = Engine.Paint(look: look, amt: amt, ev: look == nil ? 0 : ev) }
+        frames.async { self.paint = Engine.Paint(look: look, amt: amt, ev: look == nil ? 0 : ev); if look == nil { self.seen = nil } }
     }
 
     // MARK: 찍기
@@ -281,7 +281,7 @@ final class Camera: NSObject, ObservableObject {
         // 얼굴 찾기는 화면을 막지 않게 따로 돌린다
         if !looking, t - lookAt > 0.4, paint.look != nil {
             looking = true; lookAt = t; let s = side
-            finder.async { let f = Engine.face(b, side: s); self.frames.async { self.seen = f; self.looking = false } }
+            finder.async { let f = Engine.face(b, side: s); self.frames.async { self.seen = self.paint.look == nil ? nil : f; self.looking = false } }
         }
         last = b
         if let l = layer, paint.look != nil || Store.testing { Engine.shared.present(b, l, tone, paint) }
