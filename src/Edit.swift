@@ -11,7 +11,7 @@ struct Edit: View {
     @EnvironmentObject var s: Store
     @Environment(\.dismiss) private var dismiss
     @StateObject private var m = Darkroom()
-    @State private var shot: Taken?; @State private var data: Data?; @State private var look = "재원"; @State private var amt = 1.0; @State private var ev = 0.0; @State private var grain = 0.0; @State private var raw = false; @State private var saving = false; @State private var saved = false; @State private var icons: [String: UIImage] = [:]
+    @State private var shot: Taken?; @State private var data: Data?; @State private var look = "재원"; @State private var amt = 1.0; @State private var ev = 0.0; @State private var grain = 0.0; @State private var raw = false; @State private var saving = false; @State private var saved = false
     @State private var picks: [Pick] = []; @State private var at = 0; @State private var count = 0; @State private var more = false; @State private var got: [URL] = []
     private var left: [Int] { picks.indices.filter { !picks[$0].done } }
 
@@ -37,7 +37,7 @@ struct Edit: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
             if shot != nil, s.shots.count > 1 { roll }
             if !picks.isEmpty { tray }
-            LookStrip(names: names, now: $look, icons: icons).padding(.top, 10).disabled(saving)
+            LookStrip(names: names, now: $look, photo: { s.photo($0, ref: shot?.ref) }).padding(.top, 10).disabled(saving)
             VStack(spacing: 2) {
                 RowBar(title: "세기", value: $amt, range: 0.2...1.5).disabled(look == "없음").opacity(look == "없음" ? 0.35 : 1)
                 RowBar(title: "밝기", value: $ev, range: -1...1)
@@ -90,11 +90,7 @@ struct Edit: View {
     private func open(_ t: Taken) { guard !saving else { return }; shot = t; look = t.look; amt = t.amt; ev = t.ev; grain = 0; data = try? Data(contentsOf: t.original); begin(t.ratio, t.tone) }
     private func turn(_ step: Int) { if !picks.isEmpty { return show(at + step) }; guard let t = shot, let i = s.shots.firstIndex(where: { $0.id == t.id }), s.shots.indices.contains(i + step) else { return }; open(s.shots[i + step]) }
     private func begin(_ r: Double?, _ t: Tone?) {
-        saved = !picks.isEmpty && left.isEmpty; let list = names.map { ($0, s.look($0, ref: shot?.ref)) }
-        m.open(data, r, t, paint) { b, tone in
-            var o: [String: UIImage] = [:]; for (n, l) in list { if let q = Engine.shared.render(b, 132, 132, tone, .init(look: l)), let i = Engine.image(q) { o[n] = UIImage(cgImage: i) } }
-            DispatchQueue.main.async { icons = o }
-        }
+        saved = !picks.isEmpty && left.isEmpty; m.open(data, r, t, paint)
     }
     private func save() {
         guard let d = data, !saving else { return }
@@ -134,13 +130,12 @@ final class Darkroom: ObservableObject {
 
     /// 화면이 닫혔는지. 닫힌 뒤에도 저장하는 쪽에서 봐야 해서 화면이 아니라 여기에 둔다
     var gone = false
-    func open(_ d: Data?, _ ratio: Double?, _ t: Tone?, _ p: Engine.Paint, then: @escaping (CVPixelBuffer, Tone?) -> Void) {
+    func open(_ d: Data?, _ ratio: Double?, _ t: Tone?, _ p: Engine.Paint) {
         no += 1; let n = no; failed = false; src = nil; want = nil
         q.async {
             guard let d = d, let b = Engine.open(d, side: 1700) else { return DispatchQueue.main.async { if n == self.no { self.failed = true; self.image = nil } } }
             let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), z = ratio.map { Engine.crop(W, H, $0) } ?? (W, H), tone = t ?? Engine.measure(b)
             DispatchQueue.main.async { guard n == self.no else { return }; self.src = b; self.size = z; self.tone = tone; self.draw(self.want ?? p) }
-            then(b, tone)
         }
     }
     func draw(_ p: Engine.Paint) {

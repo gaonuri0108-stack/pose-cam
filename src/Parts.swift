@@ -11,17 +11,23 @@ struct Finder: UIViewRepresentable {
     let cam: Camera
     /// 다른 창이 위에 떠 있을 땐 볼륨 버튼으로 찍지 않는다
     var active = true
+    /// 필터가 없으면 기본 카메라 앱과 같은 애플 화면을 그대로 보여 준다
+    var plain = false
     var tap: (CGPoint) -> Void, move: (CGSize, CGFloat, CGPoint, Bool) -> Void, press: () -> Void
 
     final class Pane: UIView, UIGestureRecognizerDelegate {
         var scale = 1.0 { didSet { setNeedsLayout() } }
-        var me: Finder!, keys: UIInteraction?
+        var me: Finder!, keys: UIInteraction?, glass: AVCaptureVideoPreviewLayer?
+        /// 필터 화면으로 바뀔 때는 첫 장면이 그려질 틈을 주고 걷는다
+        func see() { if me.plain { hide(false) } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { if !self.me.plain { self.hide(true) } } } }
+        private func hide(_ h: Bool) { guard let g = glass, g.isHidden != h else { return }; CATransaction.begin(); CATransaction.setDisableActions(true); g.isHidden = h; CATransaction.commit() }
         private var shift = CGSize.zero, grow: CGFloat = 1, at = CGPoint.zero
         override class var layerClass: AnyClass { CAMetalLayer.self }
         var metal: CAMetalLayer { layer as! CAMetalLayer }
         override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { DispatchQueue.main.async { self.me.cam.layerReady() } } }
         override func layoutSubviews() {
             super.layoutSubviews()
+            CATransaction.begin(); CATransaction.setDisableActions(true); glass?.frame = bounds; CATransaction.commit()
             let k = min(UIScreen.main.scale, 3) * CGFloat(scale); metal.contentsScale = UIScreen.main.scale
             metal.drawableSize = CGSize(width: max(1, (bounds.width * k).rounded()), height: max(1, (bounds.height * k).rounded()))
         }
@@ -39,6 +45,7 @@ struct Finder: UIViewRepresentable {
         let v = Pane(); v.me = self; v.backgroundColor = .black
         v.metal.device = Engine.shared.dev; v.metal.pixelFormat = .bgra8Unorm; v.metal.framebufferOnly = true; v.metal.colorspace = Engine.rgb; v.metal.isOpaque = true
         for g in [UITapGestureRecognizer(target: v, action: #selector(Pane.onTap)), UIPanGestureRecognizer(target: v, action: #selector(Pane.onPan)), UIPinchGestureRecognizer(target: v, action: #selector(Pane.onPinch))] { g.delegate = v; v.addGestureRecognizer(g) }
+        if !Store.testing { let g = AVCaptureVideoPreviewLayer(session: cam.session); g.videoGravity = .resizeAspectFill; g.isHidden = !plain; v.layer.addSublayer(g); v.glass = g; cam.glass = g }
         cam.layer = v.metal; cam.onSlow = { [weak v] s in v?.scale = s }
         #if !targetEnvironment(macCatalyst)
         if #available(iOS 17.2, *) { let k = AVCaptureEventInteraction { [weak v] e in if e.phase == .ended { v?.me.press() } }; v.keys = k; v.addInteraction(k) }
@@ -46,7 +53,7 @@ struct Finder: UIViewRepresentable {
         return v
     }
     func updateUIView(_ v: Pane, context: Context) {
-        v.me = self
+        v.me = self; v.see()
         #if !targetEnvironment(macCatalyst)
         if #available(iOS 17.2, *) { (v.keys as? AVCaptureEventInteraction)?.isEnabled = active }
         #endif
@@ -94,14 +101,15 @@ struct RowBar: View {
 }
 
 /// 필터 고르는 줄. 동그라미마다 지금 장면에 그 필터를 입혀 보여 준다
+/// 필터 동그라미는 그 필터의 본보기 사진이다. 카메라 장면은 쓰지 않는다
 struct LookStrip: View {
-    let names: [String]; @Binding var now: String; let icons: [String: UIImage]; var make: (() -> Void)? = nil; var drop: ((String) -> Void)? = nil; var mine: Set<String> = []
+    let names: [String]; @Binding var now: String; let photo: (String) -> URL?; var make: (() -> Void)? = nil; var drop: ((String) -> Void)? = nil; var mine: Set<String> = []
     var body: some View {
         ScrollViewReader { r in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     ForEach(names, id: \.self) { n in
-                        Button { now = n } label: { cell(n, on: n == now, Group { if let i = icons[n] { Image(uiImage: i).resizable().scaledToFill() } else { Color(white: 0.14) } }) }
+                        Button { now = n } label: { cell(n, on: n == now, Group { if let u = photo(n) { Thumb(url: u) } else if n == "없음" { Image(systemName: "circle.slash").font(.system(size: 19)).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(white: 0.14)) } else { Text(String(n.prefix(1))).font(.system(size: 17, weight: .bold)).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(white: 0.14)) } }) }
                             .id(n).contextMenu { if mine.contains(n) { Button(role: .destructive) { drop?(n) } label: { Label("필터 지우기", systemImage: "trash") } } }
                     }
                     if let m = make { Button(action: m) { cell("만들기", on: false, Image(systemName: "plus").frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(white: 0.14))) } }

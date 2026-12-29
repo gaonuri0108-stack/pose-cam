@@ -31,6 +31,8 @@ final class Camera: NSObject, ObservableObject {
 
     // 화면 그리기: frames 줄에서만 읽고 쓴다
     weak var layer: CAMetalLayer?
+    /// 필터가 없을 때 보이는 애플 기본 화면
+    weak var glass: AVCaptureVideoPreviewLayer?
     private var tone: Tone?, toneAt = 0.0, last: CVPixelBuffer?, paint = Engine.Paint(), previewSide = 0
     var onSlow: ((Double) -> Void)?
     private var count = 0, scale = 1.0, hushed = false
@@ -156,7 +158,7 @@ final class Camera: NSObject, ObservableObject {
         watch = []
         if #available(iOS 17.0, *) {
             let c = AVCaptureDevice.RotationCoordinator(device: d, previewLayer: layer); turning = c
-            let set = { [weak self] in guard let self = self, let v = self.video.connection(with: .video) else { return }; let a = c.videoRotationAngleForHorizonLevelPreview; if v.isVideoRotationAngleSupported(a) { v.videoRotationAngle = a } }
+            let set = { [weak self] in guard let self = self, let v = self.video.connection(with: .video) else { return }; let a = c.videoRotationAngleForHorizonLevelPreview; if v.isVideoRotationAngleSupported(a) { v.videoRotationAngle = a }; DispatchQueue.main.async { if let g = self.glass?.connection, g.isVideoRotationAngleSupported(a) { g.videoRotationAngle = a } } }
             set(); watch = [c.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] _, _ in self?.work.async { set() } }]
         } else if let v = video.connection(with: .video), v.isVideoOrientationSupported { v.videoOrientation = .portrait }
         for o in [video, photo] as [AVCaptureOutput] { if let c = o.connection(with: .video), c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = front } }
@@ -258,15 +260,13 @@ final class Camera: NSObject, ObservableObject {
     }
     /// 한 장이 완전히 끝났다. 미뤄 둔 끄기·앞뒤 바꾸기를 이때 한다
     private func close(_ id: Int64) { guard let j = waiting.removeValue(forKey: id) else { return }; if !j.sent { j.done(nil) }; settle() }
-    /// 필터 고르는 동그라미에 쓸 지금 장면
-    func snapshot(_ f: @escaping (CVPixelBuffer?, Tone?) -> Void) { frames.async { f(self.hushed ? nil : self.last, self.tone) } }
 
     private func frame(_ b: CVPixelBuffer) {
         guard !hushed else { return }
         let t = CACurrentMediaTime(); checkSensor(b, t)
         if t - toneAt > 0.25 || tone == nil { if let m = Engine.measure(b) { tone = m.mixed(from: tone, 0.3) }; toneAt = t }
         last = b
-        if let l = layer { Engine.shared.present(b, l, tone, paint) }
+        if let l = layer, paint.look != nil || Store.testing { Engine.shared.present(b, l, tone, paint) }
         count += 1
         // 느린 폰은 보이는 크기만 줄인다. 저장되는 사진은 그대로다
         if count % 45 == 0, Engine.shared.cost > 0.024, scale > 0.5 { scale = max(0.5, scale - 0.25); let s = scale; DispatchQueue.main.async { self.onSlow?(s) } }

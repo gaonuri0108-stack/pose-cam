@@ -5,7 +5,7 @@ import UIKit
 
 /// 설정. 바꾸면 바로 저장된다
 struct Prefs: Codable, Equatable {
-    var op = 0.4, timer = 0, front = false, look = "재원", amt = 1.0, ev = 0.0, ratio = "사진", wide = false, shape = "전체", folder = "전체"
+    var op = 0.4, timer = 0, front = false, look = "없음", amt = 1.0, ev = 0.0, ratio = "사진", wide = false, shape = "전체", folder = "전체"
     var lines = false, flash = Camera.Flash.off, tab = "ref", open = true, big = false
 }
 struct Spot: Codable, Equatable { var x = 0.0, y = 0.0, s = 1.0, f = 1.0 }
@@ -52,7 +52,9 @@ final class Store: ObservableObject {
 
     init() {
         p = Store.load("prefs") ?? Prefs(); looks = Store.load("looks") ?? [:]; spots = Store.load("spots") ?? [:]; own = Store.load("own") ?? []; hidden = Store.load("hidden") ?? []
-        for d in ["refs/t", "shots"] { try? FileManager.default.createDirectory(at: Store.docs.appendingPathComponent(d), withIntermediateDirectories: true) }
+        // 예전 버전은 처음부터 필터가 켜져 있었다. 새 버전을 처음 열 때 한 번만 기본 카메라 그대로로 돌린다
+        if !UserDefaults.standard.bool(forKey: "plain1") { UserDefaults.standard.set(true, forKey: "plain1"); if p.look == "재원" { p.look = "없음"; save(p, "prefs") } }
+        for d in ["refs/t", "shots", "looks"] { try? FileManager.default.createDirectory(at: Store.docs.appendingPathComponent(d), withIntermediateDirectories: true) }
         refs = own.reversed() + bundled.filter { !hidden.contains($0.id) }
         taken = (Store.load("taken") ?? []).filter { FileManager.default.fileExists(atPath: $0.original.path) }
     }
@@ -89,6 +91,13 @@ final class Store: ObservableObject {
 
     // MARK: 필터
     var names: [String] { ["없음"] + Look.base.map { $0.0 } + looks.keys.sorted() + (ref != nil ? ["사진처럼"] : []) }
+    /// 필터 동그라미에 보일 사진: 원작자 사진, 내 필터는 만들 때 고른 사진, ‘사진처럼’은 그 레퍼런스
+    func photo(_ n: String, ref id: String? = nil) -> URL? {
+        if n == "사진처럼" { return refs.first { $0.id == id ?? ref?.id }?.thumb }
+        let u = Look.base.firstIndex { $0.0 == n }.map { Bundle.main.resourceURL!.appendingPathComponent(String(format: "refs/looks/l%02d.jpg", $0)) } ?? mine(n)
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
+    private func mine(_ n: String) -> URL { Store.docs.appendingPathComponent("looks/" + Data(n.utf8).map { String(format: "%02x", $0) }.joined() + ".jpg") }
     private var likeRef: (String, Look)?
     func look(_ n: String, ref id: String? = nil) -> Look? {
         if n == "없음" { return nil }
@@ -101,15 +110,19 @@ final class Store: ObservableObject {
     }
     func addLook(_ name: String, from list: [URL]) {
         line.async {
-            let l = Look(from: list.compactMap { u in autoreleasepool { defer { try? FileManager.default.removeItem(at: u) }; return (try? Data(contentsOf: u)).flatMap { Engine.open($0, side: 640) }.flatMap(Engine.measure) } })
-            DispatchQueue.main.async { if let l = l { self.looks[name] = l; self.p.look = name; self.say("필터 ‘\(name)’을 만들었어요") } else { self.say("사진을 열 수 없어요") } }
+            var face: Data?
+            let l = Look(from: list.compactMap { u in autoreleasepool { defer { try? FileManager.default.removeItem(at: u) }; let b = (try? Data(contentsOf: u)).flatMap { Engine.open($0, side: 640) }; if face == nil, let b = b { face = Engine.file(b, from: nil, heic: false) }; return b.flatMap(Engine.measure) } })
+            let u = self.mine(name); if l != nil { try? face?.write(to: u) }
+            DispatchQueue.main.async { Thumb.forget(u); if let l = l { self.looks[name] = l; self.p.look = name; self.say("필터 ‘\(name)’을 만들었어요") } else { self.say("사진을 열 수 없어요") } }
         }
     }
-    func dropLook(_ n: String) { looks[n] = nil; if p.look == n { p.look = "재원" } }
+    func dropLook(_ n: String) { looks[n] = nil; try? FileManager.default.removeItem(at: mine(n)); if p.look == n { p.look = "재원" } }
 
     // MARK: 찍은 사진 → 필터 → 사진 앱
     /// 원본 화소 그대로 필터를 입혀 저장용 파일로 만든다
     func develop(_ data: Data, ratio: Double?, tone: Tone?, look: Look?, amt: Double, ev: Double, grain: Double) -> Data? {
+        // 필터도 밝기도 안 건드렸으면 아이폰이 만든 사진을 그대로 쓴다(HDR·넓은 색이 남는다)
+        if look == nil, abs(ev) < 0.001, grain < 0.001, let d = autoreleasepool(invoking: { Engine.trim(data, ratio) }) { return d }
         // 원본 그림은 필터를 입히자마자 놓아준다(램이 적은 6S)
         let o: CVPixelBuffer? = autoreleasepool {
             guard let b = Engine.open(data) else { return nil }
@@ -217,6 +230,7 @@ final class Hold {
 struct Thumb: View {
     let url: URL; @State private var im: UIImage?
     private static let cache: NSCache<NSURL, UIImage> = { let c = NSCache<NSURL, UIImage>(); c.countLimit = 150; return c }(), side = min(480, UIScreen.main.scale * 180)
+    static func forget(_ u: URL) { cache.removeObject(forKey: u as NSURL) }
     var body: some View {
         Color(white: 0.11).overlay(Group { if let i = im ?? Thumb.cache.object(forKey: url as NSURL) { Image(uiImage: i).resizable().scaledToFill() } }).clipped().contentShape(Rectangle())
             .task(id: url) {

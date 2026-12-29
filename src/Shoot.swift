@@ -6,7 +6,7 @@ struct ShootView: View {
     @EnvironmentObject var s: Store
     @StateObject var cam = Camera()
     @Environment(\.scenePhase) private var phase
-    @State private var spot0: Spot?; @State private var zoom0: Double?; @State private var aim: CGPoint?; @State private var aimNo = 0; @State private var left = 0; @State private var clock: Timer?; @State private var blink = false; @State private var glow = false; @State private var icons: [String: UIImage] = [:]
+    @State private var spot0: Spot?; @State private var zoom0: Double?; @State private var aim: CGPoint?; @State private var aimNo = 0; @State private var left = 0; @State private var clock: Timer?; @State private var blink = false; @State private var glow = false;
     @State private var plan = Plan(); @State private var awake = false; @State private var wakeNo = 0; @State private var holding = false; @State private var settled = false; @State private var last: Prefs?
     @State private var got: (Sheet, [URL])?; @State private var asking = false
     /// 위에 다른 창이 없어서 찍어도 되는 상태
@@ -63,7 +63,6 @@ struct ShootView: View {
         .onAppear { last = s.p; s.settle(); cam.willShoot = { blink = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) { withAnimation(.easeOut(duration: 0.16)) { blink = false } } }; apply(); cam.start(front: s.p.front); demo(); settle() }
         .onChange(of: phase) { p in if p != .active { holding = false }; if p == .active { s.settle() }; if p == .active, cover == nil { cam.start(front: s.p.front) } else if p == .background { stopClock(); cam.hush(); cam.stop() } }
         .onChange(of: s.p) { _ in apply(); stir() }.onChange(of: s.ref) { _ in apply(); wake() }.onChange(of: stage) { v in cam.setSensorWide(v > 1.05) }.onChange(of: cam.hasSensorWide) { _ in cam.setSensorWide(stage > 1.05) }
-        .onChange(of: s.p.tab) { _ in drawIcons() }.onChange(of: cam.state) { v in if v == .on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { drawIcons() } } }.onChange(of: s.p.front) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { drawIcons() } }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AVCaptureDeviceSubjectAreaDidChangeNotification"))) { _ in cam.sceneMoved() }
         .onChange(of: free) { f in if !f { stopClock() } }
         .sheet(item: $sheet, onDismiss: picked) { k in pick(k).ignoresSafeArea() }
@@ -95,7 +94,7 @@ struct ShootView: View {
     /// 고르는 줄이 실제로 보이는 상태
     private var shown: Bool { s.p.open && settled }
     private func shade(_ on: Bool) -> some View { Color.black.opacity(on ? 0.45 : 0) }
-    private var strip: some View { Group { if s.p.tab == "ref" { refStrip } else { LookStrip(names: s.names, now: $s.p.look, icons: icons, make: { sheet = .tone }, drop: s.dropLook, mine: Set(s.looks.keys)) } } }
+    private var strip: some View { Group { if s.p.tab == "ref" { refStrip } else { LookStrip(names: s.names, now: $s.p.look, photo: { s.photo($0) }, make: { sheet = .tone }, drop: s.dropLook, mine: Set(s.looks.keys)) } } }
     /// 막대는 만지는 동안만 보이고, 손을 뗀 지 4초가 지나면 사라진다. 고르는 줄은 저절로 닫지 않는다
     private func wake() {
         wakeNo += 1; let n = wakeNo; if !awake { withAnimation(.easeOut(duration: 0.15)) { awake = true } }
@@ -144,7 +143,7 @@ struct ShootView: View {
     private func finder(_ m: Plan) -> some View {
         let z = m.size, low = m.under + (shown && m.covers ? Plan.strip - m.gap : 0), clear = Double(z.height) - m.over - low
         return ZStack {
-            Finder(cam: cam, active: free, tap: { p in if !tuck() { focus(p); wake() } }, move: { d, k, c, end in drag(d, k, c, end, z) }, press: press)
+            Finder(cam: cam, active: free, plain: s.look(s.p.look) == nil, tap: { p in if !tuck() { focus(p); wake() } }, move: { d, k, c, end in drag(d, k, c, end, z) }, press: press)
             if let r = s.ref { ghost(r, z) }
             if s.p.lines { Lines().stroke(.white.opacity(0.45), lineWidth: 0.6).allowsHitTesting(false) }
             if let a = aim { Rectangle().stroke(gold, lineWidth: 1.3).frame(width: 74, height: 74).position(x: a.x * z.width, y: a.y * z.height).allowsHitTesting(false).transition(.opacity) }
@@ -261,17 +260,6 @@ struct ShootView: View {
         let go = { cam.shoot(flash: p.flash, big: p.big) { x in if own { glow = false; UIScreen.main.brightness = light }; if let x = x { s.finish(.init(data: x.data, tone: x.tone, side: x.side, flashed: x.flashed || own), ratio: r, p: p, ref: ref) } else { s.say("사진을 찍지 못했어요. 한 번 더 눌러 주세요.") } } }
         if own { glow = true; UIScreen.main.brightness = 1; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: go) } else { go() }
     }
-    func drawIcons() {
-        guard s.p.tab == "look" else { return }
-        let list = s.names.map { ($0, s.look($0)) }, amt = s.p.amt
-        // 화면 그리는 줄을 붙잡지 않게 따로 그린다
-        cam.snapshot { b, t in ShootView.small.async {
-            guard let b = b else { return }
-            var o: [String: UIImage] = [:]; for (n, l) in list { if let r = Engine.shared.render(b, 132, 132, t, .init(look: l, amt: amt)), let i = Engine.image(r) { o[n] = UIImage(cgImage: i) } }
-            if o.count == list.count { DispatchQueue.main.async { icons = o } }
-        } }
-    }
-    private static let small = DispatchQueue(label: "icons", qos: .userInitiated)
     /// 사진을 받는 사이에 창을 닫았으면 받은 파일은 버린다
     private func pick(_ k: Sheet) -> some View { Picker(limit: k == .album ? Edit.most : k == .ref ? 0 : 10) { u in guard sheet == k else { return Ask.toss(u) }; got = u.isEmpty ? nil : (k, u); sheet = nil } }
     /// 앨범 창이 완전히 닫힌 뒤에 이어서 한다

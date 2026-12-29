@@ -4,12 +4,15 @@ import Foundation
 struct Look: Codable, Equatable {
     var y: [Double], c: [Double?], sat: Double, top: Double
     var skin: Double? = nil, back: Double? = nil, max: Double? = nil, face: [Double]? = nil, pull: Double? = nil, lim: Double? = nil, part: Double? = nil
+    /// 밝은 곳의 빛이 둘레로 부드럽게 번지는 정도
+    var glow: Double? = nil
 
     static let base: [(String, Look)] = {
         let jae = Look(y: [0.070, 0.176, 0.304, 0.504, 0.668, 0.767, 0.858], c: [-0.016, 0.008, -0.021, 0.009, -0.020, 0.013], sat: 0.050, top: 0.945, skin: 0.64, back: 0.1, max: 0.7, face: [-0.045, 0.046])
         var soft = jae; soft.part = 0.5
         return [
             ("재원", jae), ("재원 순한맛", soft),
+            ("뽀용", Look(y: [0.046, 0.117, 0.282, 0.452, 0.653, 0.777, 0.887], c: [-0.011, 0.014, -0.017, 0.011, -0.008, 0.010], sat: 0.071, top: 0.974, skin: 0.62, back: 0, max: 0.6, face: [-0.056, 0.063], glow: 0.34)),
             ("소현", Look(y: [0.073, 0.124, 0.216, 0.347, 0.596, 0.761, 0.886], c: [-0.020, 0.011, -0.026, 0.010, -0.019, 0.012], sat: 0.053, top: 0.966, skin: 0.63, back: 0, max: 0.7, face: [-0.053, 0.054])),
             ("로즐린", Look(y: [0.064, 0.174, 0.399, 0.591, 0.703, 0.801, 0.911], c: [-0.006, 0.006, -0.021, 0.014, -0.016, 0.007], sat: 0.042, top: 0.985, skin: 0.63, back: 0, max: 0.7, face: [-0.054, 0.049])),
             ("레인", Look(y: [0.053, 0.125, 0.267, 0.560, 0.751, 0.853, 0.925], c: [-0.009, 0.008, -0.031, 0.021, -0.027, 0.016], sat: 0.042, top: 0.985, skin: 0.65, back: 0, max: 0.7, face: [-0.046, 0.039])),
