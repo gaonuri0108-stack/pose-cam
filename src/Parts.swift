@@ -122,6 +122,8 @@ struct Picker: UIViewControllerRepresentable {
     final class C: NSObject, PHPickerViewControllerDelegate {
         let done: ([URL]) -> Void; init(_ d: @escaping ([URL]) -> Void) { done = d }
         func picker(_ p: PHPickerViewController, didFinishPicking r: [PHPickerResult]) {
+            // iCloud 사진은 받는 데 시간이 걸린다. 멈춘 게 아니라는 걸 보여 준다
+            if !r.isEmpty { let w = UIActivityIndicatorView(style: .large); w.backgroundColor = UIColor.black.withAlphaComponent(0.45); w.color = .white; w.frame = p.view.bounds; w.autoresizingMask = [.flexibleWidth, .flexibleHeight]; w.startAnimating(); p.view.addSubview(w); p.view.isUserInteractionEnabled = false }
             var out = [URL?](repeating: nil, count: r.count); let g = DispatchGroup(), q = DispatchQueue(label: "pick")
             for (i, x) in r.enumerated() where x.itemProvider.hasItemConformingToTypeIdentifier("public.image") { g.enter(); x.itemProvider.loadFileRepresentation(forTypeIdentifier: "public.image") { u, _ in
                 // 여러 장을 골라도 메모리가 넘치지 않게 파일로 받아 둔다

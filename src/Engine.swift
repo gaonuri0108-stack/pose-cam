@@ -14,6 +14,11 @@ final class Engine {
     /// 화면용과 저장용을 따로 둔다. 서로 다른 줄에서 동시에 쓰기 때문이다
     private var live: CVMetalTextureCache!, cache: CVMetalTextureCache!
     private let lock = NSLock()
+    /// 앱이 뒤로 가 있으면 그래픽 칩을 쓰지 않는다. iOS가 막고, 계속 쓰면 앱을 끌 수 있다
+    private var resting = false
+    private let flying = DispatchGroup()
+    var away: Bool { lock.lock(); defer { lock.unlock() }; return resting }
+    private func board() -> Bool { lock.lock(); defer { lock.unlock() }; if resting { return false }; flying.enter(); return true }
     private let gate = DispatchSemaphore(value: 2)
     /// 최근 한 장을 그리는 데 걸린 시간(초). 느린 폰에서 화면 크기를 줄일 때 쓴다
     private(set) var cost = 0.0
@@ -46,6 +51,10 @@ final class Engine {
         d.vertexFunction = lib.makeFunction(name: "vs"); d.fragmentFunction = lib.makeFunction(name: "fs"); d.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipe = try! dev.makeRenderPipelineState(descriptor: d)
         CVMetalTextureCacheCreate(nil, nil, dev, nil, &live); CVMetalTextureCacheCreate(nil, nil, dev, nil, &cache)
+        let n = NotificationCenter.default
+        // 새로 그리기를 막고, 이미 맡긴 그림이 끝날 때까지 잠깐 기다린 뒤에 뒤로 간다
+        n.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [unowned self] _ in lock.lock(); resting = true; lock.unlock(); _ = flying.wait(timeout: .now() + 2) }
+        n.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [unowned self] _ in lock.lock(); resting = false; lock.unlock() }
     }
 
     private func texture(_ b: CVPixelBuffer, _ cache: CVMetalTextureCache) -> (MTLTexture, CVMetalTexture)? {
@@ -72,16 +81,18 @@ final class Engine {
     /// 카메라 한 장면을 화면에 바로 그린다. 밀리면 버린다
     func present(_ b: CVPixelBuffer, _ layer: CAMetalLayer, _ tone: Tone?, _ p: Paint) {
         guard gate.wait(timeout: .now()) == .success else { return }
+        guard board() else { gate.signal(); return }
         CVMetalTextureCacheFlush(live, 0)
-        guard let (src, keep) = texture(b, live), let cb = queue.makeCommandBuffer(), layer.drawableSize.width > 1, let d = layer.nextDrawable() else { gate.signal(); return }
+        guard let (src, keep) = texture(b, live), let cb = queue.makeCommandBuffer(), layer.drawableSize.width > 1, let d = layer.nextDrawable() else { gate.signal(); flying.leave(); return }
         encode(cb, src, d.texture, tone, p, grainCell: cell(d.texture.width, d.texture.height)); cb.present(d)
-        cb.addCompletedHandler { [self] c in _ = keep; cost = cost * 0.9 + (c.gpuEndTime - c.gpuStartTime) * 0.1; gate.signal() }
+        cb.addCompletedHandler { [self] c in _ = keep; cost = cost * 0.9 + (c.gpuEndTime - c.gpuStartTime) * 0.1; gate.signal(); flying.leave() }
         cb.commit()
     }
 
     /// 원본 화소 그대로 필터를 입힌 새 그림을 만든다
     func render(_ b: CVPixelBuffer, _ w: Int, _ h: Int, _ tone: Tone?, _ p: Paint) -> CVPixelBuffer? {
-        guard let out = Engine.buffer(w, h) else { return nil }
+        guard let out = Engine.buffer(w, h), board() else { return nil }
+        defer { flying.leave() }
         lock.lock(); let a = texture(b, cache), z = texture(out, cache); lock.unlock()
         guard let (src, k1) = a, let (dst, k2) = z, let cb = queue.makeCommandBuffer() else { return nil }
         encode(cb, src, dst, tone, p, grainCell: cell(w, h)); cb.commit(); cb.waitUntilCompleted(); _ = (k1, k2)

@@ -144,7 +144,7 @@ final class Store: ObservableObject {
     /// 아직 저장되지 않은 사진을 마저 저장한다. 찍은 뒤와 앱을 다시 열 때 부른다
     func settle() {
         // 화면이 꺼졌거나 다른 앱에 가 있으면 그래픽 칩을 쓸 수 없다. 다시 열 때 이어서 한다
-        guard UIApplication.shared.applicationState != .background, taken.contains(where: { $0.wait == true }) else { return }
+        guard !Engine.shared.away, taken.contains(where: { $0.wait == true }) else { return }
         // 권한이 꺼져 있으면 필터부터 입히느라 폰을 달구지 않는다
         if !Store.testing, [.denied, .restricted].contains(PHPhotoLibrary.authorizationStatus(for: .addOnly)) { return say(Store.blocked, 5) }
         for t in taken.reversed() where t.wait == true && !running.contains(t.id) {
@@ -153,11 +153,11 @@ final class Store: ObservableObject {
             line.async {
                 guard let d = try? Data(contentsOf: t.original) else { return DispatchQueue.main.async { self.taken.removeAll { $0.id == t.id }; self.save(self.taken, "taken"); end(false) } }
                 let r = self.develop(d, ratio: t.ratio, tone: t.tone, look: l, amt: t.amt, ev: t.ev, grain: 0)
-                let out = r ?? (last ? d : nil)
+                let away = r == nil && Engine.shared.away, out = r ?? (last && !away ? d : nil)
                 if let o = out, let b = Engine.open(o, side: 300), let j = Engine.file(b, from: nil, heic: false) { try? j.write(to: t.thumb) }
                 DispatchQueue.main.async {
-                    if r == nil, UIApplication.shared.applicationState == .background { return end(false) }
-                    // 막 돌아온 참이라 실패했을 수 있으니 두 번 더 해 본다. 그래도 안 되면 원본이라도 저장한다
+                    if away { end(false); return self.settle() }
+                    // 두 번 더 해 본다. 그래도 안 되면 원본이라도 저장한다
                     guard let o = out else { end(false); self.fails[t.id, default: 0] += 1; return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.settle() } }
                     Store.toAlbum(o) { ok in end(ok); if !ok { self.say(Store.blocked, 5) } else if r == nil { self.say("필터를 입히지 못해서 원본으로 저장했어요", 5) } }
                 }

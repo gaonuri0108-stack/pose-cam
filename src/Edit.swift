@@ -11,7 +11,9 @@ struct Edit: View {
     @State private var shot: Taken?; @State private var data: Data?; @State private var look = "재원"; @State private var amt = 1.0; @State private var ev = 0.0; @State private var grain = 0.0; @State private var raw = false; @State private var saving = false; @State private var saved = false; @State private var icons: [String: UIImage] = [:]
 
     private var names: [String] { let a = s.names; return shot?.ref != nil && !a.contains("사진처럼") ? a + ["사진처럼"] : a }
-    private var paint: Engine.Paint { .init(look: raw ? nil : s.look(look, ref: shot?.ref), amt: amt, ev: raw ? 0 : ev, grain: raw ? 0 : grain) }
+    /// 저장할 모습. 원본을 누르고 있어도 바뀌지 않는다
+    private var made: Engine.Paint { .init(look: s.look(look, ref: shot?.ref), amt: amt, ev: ev, grain: grain) }
+    private var paint: Engine.Paint { raw ? .init(look: nil) : made }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,6 +42,7 @@ struct Edit: View {
         .onAppear(perform: load)
         .onChange(of: look) { _ in draw() }.onChange(of: amt) { _ in draw() }.onChange(of: ev) { _ in draw() }.onChange(of: grain) { _ in draw() }
         .onChange(of: raw) { _ in m.draw(paint) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in m.draw(paint) }
     }
     /// 최근에 찍은 사진들
     private var roll: some View {
@@ -52,7 +55,8 @@ struct Edit: View {
 
     private func draw() { saved = false; m.draw(paint) }
     private func load() { switch source { case .taken(let t): open(t); case .album(let d): data = d; look = s.p.look == "사진처럼" ? "재원" : s.p.look; amt = s.p.amt; begin(nil, nil) } }
-    private func open(_ t: Taken) { shot = t; look = t.look; amt = t.amt; ev = t.ev; grain = 0; data = try? Data(contentsOf: t.original); begin(t.ratio, t.tone) }
+    /// 저장하는 동안엔 다른 사진으로 넘기지 않는다
+    private func open(_ t: Taken) { guard !saving else { return }; shot = t; look = t.look; amt = t.amt; ev = t.ev; grain = 0; data = try? Data(contentsOf: t.original); begin(t.ratio, t.tone) }
     private func turn(_ step: Int) { guard let t = shot, let i = s.shots.firstIndex(where: { $0.id == t.id }), s.shots.indices.contains(i + step) else { return }; open(s.shots[i + step]) }
     private func begin(_ r: Double?, _ t: Tone?) {
         saved = false; let list = names.map { ($0, s.look($0, ref: shot?.ref)) }
@@ -63,11 +67,11 @@ struct Edit: View {
     }
     private func save() {
         guard let d = data else { return }
-        saving = true; let p = paint, r = shot?.ratio, tone = m.tone; var t = shot; t?.look = look; t?.amt = amt; t?.ev = ev
+        saving = true; let hold = Hold(), p = made, r = shot?.ratio, tone = m.tone; var t = shot; t?.look = look; t?.amt = amt; t?.ev = ev
         s.line.async {
             let o = s.develop(d, ratio: r, tone: tone, look: p.look, amt: p.amt, ev: p.ev, grain: p.grain)
-            guard let o = o else { return DispatchQueue.main.async { saving = false; s.say("저장하지 못했어요. 한 번 더 눌러 주세요.") } }
-            Store.toAlbum(o) { ok in saving = false; saved = ok; if ok { if let t = t { s.mark(t); shot = t } }; s.say(ok ? "사진 앱에 새 사진으로 저장했어요" : "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜 주세요.", ok ? 2.4 : 5) }
+            guard let o = o else { return DispatchQueue.main.async { saving = false; hold.end(); s.say("저장하지 못했어요. 한 번 더 눌러 주세요.") } }
+            Store.toAlbum(o) { ok in saving = false; hold.end(); saved = ok; if ok { if let t = t { s.mark(t); shot = t } }; s.say(ok ? "사진 앱에 새 사진으로 저장했어요" : "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜 주세요.", ok ? 2.4 : 5) }
         }
     }
 }
@@ -81,7 +85,7 @@ final class Darkroom: ObservableObject {
     private var src: CVPixelBuffer?, size = (0, 0), want: Engine.Paint?, running = false, no = 0
 
     func open(_ d: Data?, _ ratio: Double?, _ t: Tone?, _ p: Engine.Paint, then: @escaping (CVPixelBuffer, Tone?) -> Void) {
-        no += 1; let n = no; failed = false
+        no += 1; let n = no; failed = false; src = nil; want = nil
         q.async {
             guard let d = d, let b = Engine.open(d, side: 1700) else { return DispatchQueue.main.async { if n == self.no { self.failed = true; self.image = nil } } }
             let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), z = ratio.map { Engine.crop(W, H, $0) } ?? (W, H), tone = t ?? Engine.measure(b)
@@ -94,7 +98,7 @@ final class Darkroom: ObservableObject {
         running = true; want = nil; let (w, h) = size, t = tone, n = no
         q.async {
             let im = Engine.shared.render(b, w, h, t, p).flatMap(Engine.image).map { UIImage(cgImage: $0) }
-            DispatchQueue.main.async { self.running = false; if n == self.no, let im = im { self.image = im }; if let p = self.want { self.draw(p) } else if n != self.no { self.draw(p) } }
+            DispatchQueue.main.async { self.running = false; if n == self.no, let im = im { self.image = im }; if let p = self.want { self.draw(p) } }
         }
     }
 }

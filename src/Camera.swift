@@ -39,13 +39,13 @@ final class Camera: NSObject, ObservableObject {
 
     /// 찍는 중인 사진들. work 줄에서만 읽고 쓴다
     private final class Job { let tone: Tone?, side: Int, done: (Shot?) -> Void; var lit = false, sent = false; init(_ t: Tone?, _ s: Int, _ d: @escaping (Shot?) -> Void) { tone = t; side = s; done = d } }
-    private var waiting: [Int64: Job] = [:], wantOn = false, wantFront = false, swapWide = false
+    private var waiting: [Int64: Job] = [:], wantOn = false, wantFront = false, swapWide = false, goalWide = false
     var willShoot: (() -> Void)?
 
     override init() {
         super.init()
         // 카메라 쪽에 문제가 생겨 멈추면 다시 켠다
-        NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: nil) { [weak self] _ in self?.work.asyncAfter(deadline: .now() + 0.5) { if let s = self?.session, !s.isRunning { s.startRunning() } } }
+        NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError, object: session, queue: nil) { [weak self] _ in self?.work.asyncAfter(deadline: .now() + 0.5) { if let c = self, c.wantOn, !c.session.isRunning { c.session.startRunning() } } }
     }
 
     // MARK: 켜고 끄기
@@ -54,7 +54,7 @@ final class Camera: NSObject, ObservableObject {
         #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
         if Mock.on { startMock(f); return }
         #endif
-        let go = { [self] in work.async { self.wantOn = true; self.wantFront = f; self.settle(); DispatchQueue.main.async { self.state = self.device == nil ? .failed : .on } } }
+        let go = { [self] in work.async { self.wantOn = true; self.wantFront = f; self.settle(); self.report() } }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: go()
         case .notDetermined: AVCaptureDevice.requestAccess(for: .video) { ok in ok ? go() : DispatchQueue.main.async { self.state = .denied } }
@@ -62,7 +62,8 @@ final class Camera: NSObject, ObservableObject {
         }
     }
     /// 앱이 뒤로 가면 화면 그리기를 바로 멈춘다. 뒤에서 그래픽 칩을 쓰면 iOS가 막는다. 찍는 중인 사진은 계속 받는다
-    func hush() { frames.sync { hushed = true } }
+    func hush() { frames.async { self.hushed = true } }
+    private func report() { let ok = device != nil; DispatchQueue.main.async { self.state = ok ? .on : .failed } }
     func stop() { motion.stopAccelerometerUpdates(); work.async { self.wantOn = false; self.settle() } }
     func flip(to f: Bool) {
         #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
@@ -73,7 +74,7 @@ final class Camera: NSObject, ObservableObject {
     /// 켜기·끄기·앞뒤 바꾸기를 실제로 한다. 찍는 중인 사진이 있으면 그 사진이 끝난 뒤에 한다(중간에 바꾸면 사진이 사라진다)
     private func settle() {
         guard waiting.isEmpty else { return }
-        if wantOn, device == nil || front != wantFront { front = wantFront; configure() }
+        if wantOn, device == nil || front != wantFront { front = wantFront; configure(); report() }
         if wantOn != session.isRunning { if wantOn { session.startRunning() } else { session.stopRunning() } }
     }
 
@@ -110,7 +111,7 @@ final class Camera: NSObject, ObservableObject {
         if !wide.isEmpty, session.canSetSessionPreset(.inputPriority) { session.sessionPreset = .inputPriority }
         session.commitConfiguration()
         // 2) 그 카메라의 형식·색·밝기
-        guard (try? d.lockForConfiguration()) != nil else { device = nil; return }
+        guard (try? d.lockForConfiguration()) != nil else { session.removeInput(i); input = nil; device = nil; return }
         if let f = wide.max(by: { Camera.most($0) < Camera.most($1) }) { d.activeFormat = f }
         if d.activeFormat.supportedColorSpaces.contains(.sRGB) { d.activeColorSpace = .sRGB }
         d.isSubjectAreaChangeMonitoringEnabled = true
@@ -174,6 +175,7 @@ final class Camera: NSObject, ObservableObject {
     /// 세로로 든 채 가로로(또는 그 반대로) 찍기. 되는 센서에서만 센서를 돌린다
     func setSensorWide(_ on: Bool) { work.async { self.turnSensor(on) } }
     private func turnSensor(_ on: Bool) {
+        goalWide = on
         #if !targetEnvironment(macCatalyst)
         if #available(iOS 26.0, *) {
             guard let d = device, front, d.activeFormat.supportedDynamicAspectRatios.contains(.ratio4x3), d.activeFormat.supportedDynamicAspectRatios.contains(.ratio3x4) else { return }
@@ -188,7 +190,7 @@ final class Camera: NSObject, ObservableObject {
     private func checkSensor(_ b: CVPixelBuffer, _ t: Double) {
         guard let on = checkWide, t > checkAt else { return }
         checkWide = nil; let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b)
-        if W != H, (W > H) != on { work.async { if !self.swapWide { self.swapWide = true; self.turnSensor(on) } } }
+        if W != H, (W > H) != on { work.async { if !self.swapWide { self.swapWide = true; self.turnSensor(self.goalWide) } } }
     }
 
     // MARK: 줌·초점·밝기
