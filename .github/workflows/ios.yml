@@ -1,0 +1,26 @@
+name: ios
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: 아이폰용 파일 만들기
+        run: |
+          xcodebuild -version
+          ./build.sh ios
+          mkdir out && cp build/ios/PoseCam.ipa out/
+      - uses: actions/upload-artifact@v4
+        with: { name: ipa, path: out/PoseCam.ipa, retention-days: 5 }
+      - name: 가짜 아이폰에서 화면 찍기
+        continue-on-error: true
+        run: ./sim.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots, retention-days: 5, if-no-files-found: ignore }

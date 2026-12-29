@@ -1,0 +1,193 @@
+import ImageIO
+import Photos
+import SwiftUI
+import UIKit
+
+/// 설정. 바꾸면 바로 저장된다
+struct Prefs: Codable, Equatable {
+    var op = 0.4, timer = 0, front = false, look = "재원", amt = 1.0, ev = 0.0, ratio = "사진", wide = false, shape = "전체", folder = "전체"
+    var lines = false, flash = Camera.Flash.off, tab = "ref", open = true, big = false
+}
+struct Spot: Codable, Equatable { var x = 0.0, y = 0.0, s = 1.0, f = 1.0 }
+
+struct Ref: Codable, Identifiable, Equatable {
+    var id: String, folder: String, ratio: Double
+    var mine: Bool? = nil
+    var shape: String { ratio > 1.06 ? "가로" : ratio > 0.94 ? "정사각" : "세로" }
+    private var root: URL { mine == true ? Store.docs.appendingPathComponent("refs") : Bundle.main.resourceURL!.appendingPathComponent("refs") }
+    var full: URL { root.appendingPathComponent(id + ".jpg") }
+    var thumb: URL { root.appendingPathComponent("t/" + id + ".jpg") }
+}
+/// 찍은 사진 한 장. 필터를 입히기 전 원본을 앱 안에 두어서 나중에 필터를 바꿀 수 있다
+struct Taken: Codable, Identifiable, Equatable {
+    var id: String, ratio: Double, look: String, amt: Double, ev: Double, tone: Tone?, ref: String?
+    /// 아직 사진 앱에 저장되지 않음
+    var wait: Bool? = nil
+    static func == (a: Taken, b: Taken) -> Bool { a.id == b.id && a.look == b.look && a.amt == b.amt && a.ev == b.ev }
+    var original: URL { Store.docs.appendingPathComponent("shots/\(id).orig") }
+    var thumb: URL { Store.docs.appendingPathComponent("shots/\(id).jpg") }
+}
+
+final class Store: ObservableObject {
+    static let docs: URL = {
+        #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
+        if let t = ProcessInfo.processInfo.environment["TEST_DIR"] { return URL(fileURLWithPath: t) }
+        #endif
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }()
+    static let folders = ["셀카", "거울샷", "남찍사", "카페", "전신", "디카"], shapes = ["전체", "세로", "정사각", "가로"]
+    static let ratios: [(String, Double)] = [("4:3", 4.0 / 3), ("5:4", 1.25), ("1:1", 1), ("3:2", 1.5), ("16:9", 16.0 / 9)]
+    static let keep = 80
+
+    @Published var p: Prefs { didSet { if p != oldValue { save(p, "prefs") } } }
+    @Published private(set) var refs: [Ref] = []
+    @Published private(set) var taken: [Taken] = []
+    @Published private(set) var looks: [String: Look] { didSet { save(looks, "looks") } }
+    @Published var ref: Ref?
+    @Published var spot = Spot()
+    @Published var said: String?
+    private var spots: [String: Spot], own: [Ref], hidden: Set<String>, saidNo = 0
+    private let bundled = (try? Data(contentsOf: Bundle.main.resourceURL!.appendingPathComponent("refs/index.json"))).flatMap { try? JSONDecoder().decode([Ref].self, from: $0) } ?? []
+    let line = DispatchQueue(label: "photos", qos: .userInitiated)
+
+    init() {
+        p = Store.load("prefs") ?? Prefs(); looks = Store.load("looks") ?? [:]; spots = Store.load("spots") ?? [:]; own = Store.load("own") ?? []; hidden = Store.load("hidden") ?? []
+        for d in ["refs/t", "shots"] { try? FileManager.default.createDirectory(at: Store.docs.appendingPathComponent(d), withIntermediateDirectories: true) }
+        refs = own.reversed() + bundled.filter { !hidden.contains($0.id) }
+        taken = (Store.load("taken") ?? []).filter { FileManager.default.fileExists(atPath: $0.original.path) }
+    }
+    private static func load<T: Decodable>(_ k: String) -> T? { UserDefaults.standard.data(forKey: k).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+    private func save<T: Encodable>(_ v: T, _ k: String) { UserDefaults.standard.set(try? JSONEncoder().encode(v), forKey: k) }
+    func say(_ t: String, _ sec: Double = 2.4) { saidNo += 1; let n = saidNo; said = t; DispatchQueue.main.asyncAfter(deadline: .now() + sec) { if n == self.saidNo { self.said = nil } } }
+
+    // MARK: 레퍼런스
+    var shown: [Ref] { refs.filter { (p.folder == "전체" || $0.folder == p.folder) && (p.shape == "전체" || $0.shape == p.shape) } }
+    func choose(_ r: Ref?) { ref = r; spot = r.flatMap { spots[$0.id] } ?? Spot(); if r != nil { p.ratio = "사진" } }
+    func keepSpot() { if let r = ref { spots[r.id] = spot; save(spots, "spots") } }
+    func add(_ list: [URL], to folder: String) {
+        line.async {
+            var got: [Ref] = []
+            for u in list { autoreleasepool {
+                defer { try? FileManager.default.removeItem(at: u) }
+                let id = UUID().uuidString, r = Ref(id: id, folder: folder, ratio: 1, mine: true)
+                guard let d = try? Data(contentsOf: u), let b = Engine.open(d, side: 1600), let t = Engine.open(d, side: 480), let f = Engine.file(b, from: nil, heic: false), let s = Engine.file(t, from: nil, heic: false), (try? f.write(to: r.full)) != nil, (try? s.write(to: r.thumb)) != nil else { return }
+                var q = r; q.ratio = Double(CVPixelBufferGetWidth(b)) / Double(CVPixelBufferGetHeight(b)); got.append(q)
+            } }
+            DispatchQueue.main.async {
+                self.own += got; self.save(self.own, "own"); self.refs = got.reversed() + self.refs
+                self.say(got.count == list.count ? "레퍼런스 \(got.count)장을 넣었어요" : got.isEmpty ? "사진을 열 수 없어요" : "\(got.count)장을 넣고 \(list.count - got.count)장은 열지 못했어요")
+                if let r = got.last { self.choose(r) }
+            }
+        }
+    }
+    var hiddenCount: Int { hidden.count }
+    func restore() { hidden = []; save(hidden, "hidden"); refs = own.reversed() + bundled }
+    func remove(_ ids: Set<String>) {
+        for r in refs where ids.contains(r.id) { if r.mine == true { try? FileManager.default.removeItem(at: r.full); try? FileManager.default.removeItem(at: r.thumb) } else { hidden.insert(r.id) } }
+        own.removeAll { ids.contains($0.id) }; refs.removeAll { ids.contains($0.id) }; save(own, "own"); save(hidden, "hidden"); if let r = ref, ids.contains(r.id) { choose(nil) }
+    }
+
+    // MARK: 필터
+    var names: [String] { ["없음"] + Look.base.map { $0.0 } + looks.keys.sorted() + (ref != nil ? ["사진처럼"] : []) }
+    private var likeRef: (String, Look)?
+    func look(_ n: String, ref id: String? = nil) -> Look? {
+        if n == "없음" { return nil }
+        if n == "사진처럼" {
+            guard let r = refs.first(where: { $0.id == id ?? ref?.id }) else { return Look.base[0].1 }
+            if likeRef?.0 != r.id, let d = try? Data(contentsOf: r.thumb), let b = Engine.open(d), let t = Engine.measure(b), let l = Look(from: [t]) { likeRef = (r.id, l) }
+            return likeRef?.0 == r.id ? likeRef!.1 : Look.base[0].1
+        }
+        return Look.base.first { $0.0 == n }?.1 ?? looks[n] ?? Look.base[0].1
+    }
+    func addLook(_ name: String, from list: [URL]) {
+        line.async {
+            let l = Look(from: list.compactMap { u in autoreleasepool { defer { try? FileManager.default.removeItem(at: u) }; return (try? Data(contentsOf: u)).flatMap { Engine.open($0, side: 640) }.flatMap(Engine.measure) } })
+            DispatchQueue.main.async { if let l = l { self.looks[name] = l; self.p.look = name; self.say("필터 ‘\(name)’을 만들었어요") } else { self.say("사진을 열 수 없어요") } }
+        }
+    }
+    func dropLook(_ n: String) { looks[n] = nil; if p.look == n { p.look = "재원" } }
+
+    // MARK: 찍은 사진 → 필터 → 사진 앱
+    /// 원본 화소 그대로 필터를 입혀 저장용 파일로 만든다
+    func develop(_ data: Data, ratio: Double?, tone: Tone?, look: Look?, amt: Double, ev: Double, grain: Double) -> (Data, CVPixelBuffer)? {
+        autoreleasepool {
+            guard let b = Engine.open(data) else { return nil }
+            let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), (w, h) = ratio.map { Engine.crop(W, H, $0) } ?? (W, H)
+            guard let o = Engine.shared.render(b, w, h, tone ?? Engine.measure(b), .init(look: look, amt: amt, ev: ev, grain: grain)) else { return nil }
+            return Engine.file(o, from: data, heic: Store.heic).map { ($0, o) }
+        }
+    }
+    static let heic: Bool = (CGImageDestinationCopyTypeIdentifiers() as? [String])?.contains("public.heic") ?? false && MTLCreateSystemDefaultDevice()?.supportsFamily(.apple4) == true
+    /// 사진 앱에 저장까지 끝난 것들
+    var shots: [Taken] { taken.filter { $0.wait != true } }
+    /// 찍은 한 장을 뒤에서 처리한다. 카메라는 그동안 계속 쓸 수 있다.
+    /// 원본과 기록부터 남기므로, 처리 중에 폰을 잠가도 다음에 열 때 이어서 저장한다
+    func finish(_ s: Camera.Shot, ratio: Double) {
+        let l = look(p.look), hold = Hold()
+        let t = Taken(id: "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(4))", ratio: ratio, look: p.look, amt: p.amt, ev: l == nil ? 0 : p.ev, tone: s.flashed ? nil : s.tone?.turned(s.side), ref: ref?.id, wait: true)
+        disk.async {
+            let kept = (try? s.data.write(to: t.original)) != nil
+            DispatchQueue.main.async {
+                guard kept else { return Store.toAlbum(s.data) { ok in self.say(ok ? "폰 용량이 부족해서 필터 없이 저장했어요" : "폰 용량이 부족해서 저장하지 못했어요", 5); hold.end() } }
+                self.taken.insert(t, at: 0); self.prune(); self.save(self.taken, "taken"); self.settle(); hold.end()
+            }
+        }
+    }
+    private let disk = DispatchQueue(label: "disk", qos: .userInitiated)
+    private var running: Set<String> = []
+    private func prune() {
+        while taken.count > Store.keep, let i = taken.lastIndex(where: { $0.wait != true }) { let o = taken.remove(at: i); try? FileManager.default.removeItem(at: o.original); try? FileManager.default.removeItem(at: o.thumb) }
+    }
+    /// 아직 저장되지 않은 사진을 마저 저장한다. 찍은 뒤와 앱을 다시 열 때 부른다
+    func settle() {
+        for t in taken.reversed() where t.wait == true && !running.contains(t.id) {
+            running.insert(t.id); let hold = Hold(), l = look(t.look, ref: t.ref)
+            let end = { (saved: Bool) in self.running.remove(t.id); if saved, let i = self.taken.firstIndex(where: { $0.id == t.id }) { self.taken[i].wait = nil; self.save(self.taken, "taken") }; hold.end() }
+            line.async {
+                guard let d = try? Data(contentsOf: t.original) else { return DispatchQueue.main.async { self.taken.removeAll { $0.id == t.id }; self.save(self.taken, "taken"); end(false) } }
+                let r = self.develop(d, ratio: t.ratio, tone: t.tone, look: l, amt: t.amt, ev: t.ev, grain: 0)
+                if let o = r?.0, let b = Engine.open(o, side: 300), let j = Engine.file(b, from: nil, heic: false) { try? j.write(to: t.thumb) }
+                DispatchQueue.main.async {
+                    // 화면이 꺼졌거나 다른 앱에 가 있으면 그래픽 칩을 쓸 수 없다. 다시 열 때 이어서 한다
+                    if r == nil, UIApplication.shared.applicationState != .active { return end(false) }
+                    Store.toAlbum(r?.0 ?? d) { ok in end(ok); if !ok { self.say("사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜면 이어서 저장해요.", 5) } }
+                }
+            }
+        }
+    }
+    func mark(_ t: Taken) { if let i = taken.firstIndex(where: { $0.id == t.id }) { taken[i] = t; save(taken, "taken") } }
+    static func toAlbum(_ d: Data, _ done: @escaping (Bool) -> Void) {
+        #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
+        // 시험할 땐 진짜 사진 앱에 넣지 않고 파일로만 남긴다
+        if Mock.on { try? d.write(to: docs.appendingPathComponent("saved.heic")); print("사진 권한 상태", PHPhotoLibrary.authorizationStatus(for: .addOnly).rawValue); return DispatchQueue.main.async { done(true) } }
+        #endif
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { s in
+            guard s == .authorized || s == .limited else { return DispatchQueue.main.async { done(false) } }
+            PHPhotoLibrary.shared().performChanges({ PHAssetCreationRequest.forAsset().addResource(with: .photo, data: d, options: nil) }) { ok, _ in DispatchQueue.main.async { done(ok) } }
+        }
+    }
+}
+
+/// 앱을 나가도 잠깐 더 일할 시간을 받는다. 시간이 다 되면 스스로 끝낸다(안 끝내면 iOS가 앱을 끈다)
+final class Hold {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init() { id = UIApplication.shared.beginBackgroundTask { self.end() } }
+    func end() { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
+}
+
+/// 작은 사진. 스크롤이 버벅이지 않게 뒤에서 읽는다
+struct Thumb: View {
+    let url: URL; @State private var im: UIImage?
+    private static let cache: NSCache<NSURL, UIImage> = { let c = NSCache<NSURL, UIImage>(); c.countLimit = 150; return c }(), side = min(480, UIScreen.main.scale * 180)
+    var body: some View {
+        Color(white: 0.11).overlay(Group { if let i = im ?? Thumb.cache.object(forKey: url as NSURL) { Image(uiImage: i).resizable().scaledToFill() } }).clipped().contentShape(Rectangle())
+            .task(id: url) {
+                if let c = Thumb.cache.object(forKey: url as NSURL) { im = c; return }
+                let u = url, side = Thumb.side; let r = await Task.detached(priority: .utility) { () -> UIImage? in
+                    guard let s = CGImageSourceCreateWithURL(u as CFURL, nil), let c = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+                    return UIImage(cgImage: c)
+                }.value
+                if let r = r { Thumb.cache.setObject(r, forKey: u as NSURL); im = r }
+            }
+    }
+}
