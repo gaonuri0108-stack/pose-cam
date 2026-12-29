@@ -12,7 +12,7 @@ struct Edit: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var m = Darkroom()
     @State private var shot: Taken?; @State private var data: Data?; @State private var look = "재원"; @State private var amt = 1.0; @State private var ev = 0.0; @State private var grain = 0.0; @State private var raw = false; @State private var saving = false; @State private var saved = false; @State private var icons: [String: UIImage] = [:]
-    @State private var picks: [Pick] = []; @State private var at = 0; @State private var count = 0; @State private var more = false; @State private var got: [URL] = []; @State private var stop = false
+    @State private var picks: [Pick] = []; @State private var at = 0; @State private var count = 0; @State private var more = false; @State private var got: [URL] = []
     private var left: [Int] { picks.indices.filter { !picks[$0].done } }
 
     private var names: [String] { let a = s.names; return shot?.ref != nil && !a.contains("사진처럼") ? a + ["사진처럼"] : a }
@@ -49,7 +49,7 @@ struct Edit: View {
         .onChange(of: look) { _ in fresh() }.onChange(of: amt) { _ in fresh() }.onChange(of: grain) { _ in fresh() }
         .onChange(of: ev) { v in if picks.indices.contains(at) { if picks[at].ev != v { picks[at].ev = v; picks[at].done = false; draw() } } else { draw() } }
         .sheet(isPresented: $more, onDismiss: { let u = got; got = []; if !u.isEmpty { change(u) } }) { Picker(limit: Edit.most) { u in guard more else { return Ask.toss(u) }; got = u; more = false }.ignoresSafeArea() }
-        .onDisappear { stop = true; if !saving { Ask.toss(picks.map { $0.url }) } }
+        .onDisappear { m.gone = true; if !saving { Ask.toss(picks.map { $0.url }) } }
         .onChange(of: raw) { _ in m.draw(paint) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in m.draw(paint) }
     }
@@ -66,7 +66,7 @@ struct Edit: View {
     private var tray: some View {
         ScrollViewReader { r in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                LazyHStack(spacing: 6) {
                     Button { more = true } label: { VStack(spacing: 3) { Image(systemName: "photo.on.rectangle").font(.system(size: 14)); Text("다시 고르기").font(.system(size: 9.5, weight: .semibold)).lineLimit(1).fixedSize() }.frame(width: 56, height: 46).background(Color(white: 0.14)).clipShape(RoundedRectangle(cornerRadius: 6)) }
                     ForEach(Array(picks.enumerated()), id: \.element.id) { i, x in
                         Button { show(i) } label: {
@@ -82,7 +82,7 @@ struct Edit: View {
     private func draw() { saved = !picks.isEmpty && left.isEmpty; m.draw(paint) }
     /// 다 같이 쓰는 값을 바꾸면 모두 다시 저장할 수 있다
     private func fresh() { for i in picks.indices { picks[i].done = false }; draw() }
-    private func leave() { stop = true; dismiss() }
+    private func leave() { m.gone = true; dismiss() }
     private func change(_ u: [URL]) { let old = picks.map { $0.url }; picks = u.map { Pick(url: $0) }; Ask.toss(old); show(0) }
     private func show(_ i: Int) { guard !saving, picks.indices.contains(i) else { return }; at = i; ev = picks[i].ev; data = try? Data(contentsOf: picks[i].url); begin(nil, nil) }
     private func load() { switch source { case .taken(let t): open(t); case .album(let u): guard picks.isEmpty else { return }; look = s.p.look == "사진처럼" ? "재원" : s.p.look; amt = s.p.amt; picks = u.map { Pick(url: $0) }; show(0) } }
@@ -97,23 +97,29 @@ struct Edit: View {
         }
     }
     private func save() {
-        guard let d = data else { return }
-        saving = true; let hold = Hold(), p = made, r = shot?.ratio, tone = m.tone; var t = shot; t?.look = look; t?.amt = amt; t?.ev = ev
+        guard let d = data, !saving else { return }
+        saving = true; let hold = Hold(), p = made, r = shot?.ratio, tone = m.tone, s = s, m = m, urls = picks.map { $0.url }; var t = shot; t?.look = look; t?.amt = amt; t?.ev = ev
         s.line.async {
             let o = s.develop(d, ratio: r, tone: tone, look: p.look, amt: p.amt, ev: p.ev, grain: p.grain)
-            guard let o = o else { return DispatchQueue.main.async { saving = false; hold.end(); s.say("저장하지 못했어요. 한 번 더 눌러 주세요.") } }
-            Store.toAlbum(o) { ok in saving = false; hold.end(); saved = ok; if ok { if let t = t { s.mark(t); shot = t }; if picks.indices.contains(at) { picks[at].done = true } }; if stop { Ask.toss(picks.map { $0.url }) }; s.say(ok ? "사진 앱에 새 사진으로 저장했어요" : "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜 주세요.", ok ? 2.4 : 5) }
+            let end = { (ok: Bool, say: String) in
+                hold.end(); if ok, let t = t { s.mark(t) }; s.say(say, ok ? 2.4 : 5)
+                // 화면이 이미 닫혔으면 화면 값은 건드리지 않고 받아 둔 파일만 치운다
+                if m.gone { return Ask.toss(urls) }
+                saving = false; saved = ok; if ok { if let t = t { shot = t }; if picks.indices.contains(at) { picks[at].done = true } }
+            }
+            guard let o = o else { return DispatchQueue.main.async { end(false, "저장하지 못했어요. 한 번 더 눌러 주세요.") } }
+            Store.toAlbum(o) { ok in end(ok, ok ? "사진 앱에 새 사진으로 저장했어요" : "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜 주세요.") }
         }
     }
     /// 고른 사진을 한 장씩 차례로 저장한다. 한 번에 한 장만 열어서 램이 적은 6S에서도 넘치지 않는다
     private func saveAll() {
         guard !saving else { return }
-        saving = true; stop = false; count = 0
-        let p = made, todo = left.map { picks[$0] }
-        s.develop(todo.map { ($0.url, $0.ev) }, p, stop: { stop }, step: { i in count += 1; if let k = picks.firstIndex(where: { $0.id == todo[i].id }) { picks[k].done = true } }) { ok, bad, denied in
-            saving = false; if stop { Ask.toss(picks.map { $0.url }) }; saved = left.isEmpty
-            if stop { return s.say("\(ok)장까지 저장하고 멈췄어요") }
-            s.say(denied ? "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜 주세요." : bad == 0 ? "\(ok)장을 새 사진으로 저장했어요" : "\(ok)장을 저장했고 \(bad)장은 저장하지 못했어요. 저장을 누르면 남은 사진만 다시 해요.", bad == 0 ? 2.4 : 5)
+        saving = true; count = 0
+        let p = made, todo = left.map { picks[$0] }, urls = picks.map { $0.url }, s = s, m = m
+        s.develop(todo.map { ($0.url, $0.ev) }, p, stop: { m.gone }, step: { i in if m.gone { return }; count += 1; if let k = picks.firstIndex(where: { $0.id == todo[i].id }) { picks[k].done = true } }) { ok, bad, denied in
+            if m.gone { Ask.toss(urls); return s.say(ok == todo.count ? "\(ok)장을 새 사진으로 저장했어요" : "\(ok)장까지 저장하고 멈췄어요") }
+            saving = false; saved = left.isEmpty
+            s.say(denied ? "사진 앱에 저장하지 못했어요. 설정에서 ‘포즈’의 사진 권한을 켜 주세요." : bad == 0 ? "\(ok)장을 새 사진으로 저장했어요" : "\(ok)장을 저장했고 \(bad)장은 저장하지 못했어요. 저장을 누르면 남은 사진만 다시 해요.", bad == 0 && !denied ? 2.4 : 5)
         }
     }
 }
@@ -126,12 +132,14 @@ final class Darkroom: ObservableObject {
     private let q = DispatchQueue(label: "darkroom", qos: .userInteractive)
     private var src: CVPixelBuffer?, size = (0, 0), want: Engine.Paint?, running = false, no = 0
 
+    /// 화면이 닫혔는지. 닫힌 뒤에도 저장하는 쪽에서 봐야 해서 화면이 아니라 여기에 둔다
+    var gone = false
     func open(_ d: Data?, _ ratio: Double?, _ t: Tone?, _ p: Engine.Paint, then: @escaping (CVPixelBuffer, Tone?) -> Void) {
         no += 1; let n = no; failed = false; src = nil; want = nil
         q.async {
             guard let d = d, let b = Engine.open(d, side: 1700) else { return DispatchQueue.main.async { if n == self.no { self.failed = true; self.image = nil } } }
             let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), z = ratio.map { Engine.crop(W, H, $0) } ?? (W, H), tone = t ?? Engine.measure(b)
-            DispatchQueue.main.async { guard n == self.no else { return }; self.src = b; self.size = z; self.tone = tone; self.draw(p) }
+            DispatchQueue.main.async { guard n == self.no else { return }; self.src = b; self.size = z; self.tone = tone; self.draw(self.want ?? p) }
             then(b, tone)
         }
     }
