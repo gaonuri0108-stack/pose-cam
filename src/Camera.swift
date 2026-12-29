@@ -36,6 +36,8 @@ final class Camera: NSObject, ObservableObject {
     private var tone: Tone?, toneAt = 0.0, last: CVPixelBuffer?, paint = Engine.Paint(), previewSide = 0
     var onSlow: ((Double) -> Void)?
     private var count = 0, scale = 1.0, hushed = false
+    private let finder = DispatchQueue(label: "face", qos: .utility)
+    private var seen: Tone.Face?, looking = false, lookAt = 0.0
     /// 센서를 돌린 뒤 실제 장면이 바란 방향으로 오는지 확인할 값
     private var checkWide: Bool?, checkAt = 0.0
 
@@ -115,7 +117,7 @@ final class Camera: NSObject, ObservableObject {
         // 2) 그 카메라의 형식·색·밝기
         guard (try? d.lockForConfiguration()) != nil else { session.removeInput(i); input = nil; device = nil; return }
         if let f = wide.max(by: { Camera.most($0) < Camera.most($1) }) { d.activeFormat = f }
-        if d.activeFormat.supportedColorSpaces.contains(.sRGB) { d.activeColorSpace = .sRGB }
+        paintSpace(d)
         d.isSubjectAreaChangeMonitoringEnabled = true
         d.setExposureTargetBias(clamp(bias, d.minExposureTargetBias, d.maxExposureTargetBias), completionHandler: nil)
         d.unlockForConfiguration()
@@ -227,8 +229,19 @@ final class Camera: NSObject, ObservableObject {
     private func expose(_ v: Float) {
         work.async { [self] in guard v != bias else { return }; bias = v; guard let d = device, (try? d.lockForConfiguration()) != nil else { return }; d.setExposureTargetBias(clamp(v, d.minExposureTargetBias, d.maxExposureTargetBias), completionHandler: nil); d.unlockForConfiguration() }
     }
+    /// 필터가 없으면 기본 카메라처럼 넓은 색(P3)으로 찍고, 필터는 sRGB로 계산하므로 그때만 sRGB로 받는다
+    private var wantDeep = false
+    private func paintSpace(_ d: AVCaptureDevice) {
+        let all = d.activeFormat.supportedColorSpaces, want: AVCaptureColorSpace = wantDeep && all.contains(.P3_D65) ? .P3_D65 : .sRGB
+        if all.contains(want), d.activeColorSpace != want { d.activeColorSpace = want }
+    }
     func setPaint(_ look: Look?, amt: Double, ev: Double) {
         expose(look == nil ? Float(ev * 2) : 0)
+        let deep = look == nil
+        work.async { [self] in
+            guard deep != wantDeep else { return }; wantDeep = deep
+            guard let d = device, (try? d.lockForConfiguration()) != nil else { return }; paintSpace(d); d.unlockForConfiguration()
+        }
         frames.async { self.paint = Engine.Paint(look: look, amt: amt, ev: look == nil ? 0 : ev) }
     }
 
@@ -264,12 +277,17 @@ final class Camera: NSObject, ObservableObject {
     private func frame(_ b: CVPixelBuffer) {
         guard !hushed else { return }
         let t = CACurrentMediaTime(); checkSensor(b, t)
-        if t - toneAt > 0.25 || tone == nil { if let m = Engine.measure(b) { tone = m.mixed(from: tone, 0.3) }; toneAt = t }
+        if t - toneAt > 0.25 || tone == nil { if var m = Engine.plain(b) { m.k = seen; tone = m.mixed(from: tone, 0.3) }; toneAt = t }
+        // 얼굴 찾기는 화면을 막지 않게 따로 돌린다
+        if !looking, t - lookAt > 0.4, paint.look != nil {
+            looking = true; lookAt = t; let s = side
+            finder.async { let f = Engine.face(b, side: s); self.frames.async { self.seen = f; self.looking = false } }
+        }
         last = b
         if let l = layer, paint.look != nil || Store.testing { Engine.shared.present(b, l, tone, paint) }
         count += 1
         // 느린 폰은 보이는 크기만 줄인다. 저장되는 사진은 그대로다
-        if count % 45 == 0, Engine.shared.cost > 0.024, scale > 0.5 { scale = max(0.5, scale - 0.25); let s = scale; DispatchQueue.main.async { self.onSlow?(s) } }
+        if count % 45 == 0, paint.look != nil, Engine.shared.cost > 0.024, scale > 0.5 { scale = max(0.5, scale - 0.25); let s = scale; DispatchQueue.main.async { self.onSlow?(s) } }
     }
 
     #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)

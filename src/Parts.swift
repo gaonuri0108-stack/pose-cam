@@ -19,7 +19,11 @@ struct Finder: UIViewRepresentable {
         var scale = 1.0 { didSet { setNeedsLayout() } }
         var me: Finder!, keys: UIInteraction?, glass: AVCaptureVideoPreviewLayer?
         /// 필터 화면으로 바뀔 때는 첫 장면이 그려질 틈을 주고 걷는다
-        func see() { if me.plain { hide(false) } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { if !self.me.plain { self.hide(true) } } } }
+        private var seeNo = 0, was: Bool?
+        func see() {
+            guard me.plain != was else { return }; was = me.plain; seeNo += 1; let n = seeNo
+            if me.plain { hide(false) } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if n == self.seeNo { self.hide(true) } } }
+        }
         private func hide(_ h: Bool) { guard let g = glass, g.isHidden != h else { return }; CATransaction.begin(); CATransaction.setDisableActions(true); g.isHidden = h; CATransaction.commit() }
         private var shift = CGSize.zero, grow: CGFloat = 1, at = CGPoint.zero
         override class var layerClass: AnyClass { CAMetalLayer.self }
@@ -100,7 +104,6 @@ struct RowBar: View {
     }
 }
 
-/// 필터 고르는 줄. 동그라미마다 지금 장면에 그 필터를 입혀 보여 준다
 /// 필터 동그라미는 그 필터의 본보기 사진이다. 카메라 장면은 쓰지 않는다
 struct LookStrip: View {
     let names: [String]; @Binding var now: String; let photo: (String) -> URL?; var make: (() -> Void)? = nil; var drop: ((String) -> Void)? = nil; var mine: Set<String> = []

@@ -117,7 +117,7 @@ final class Store: ObservableObject {
             DispatchQueue.main.async { Thumb.forget(u); if let l = l { self.looks[name] = l; self.p.look = name; self.say("필터 ‘\(name)’을 만들었어요") } else { self.say("사진을 열 수 없어요") } }
         }
     }
-    func dropLook(_ n: String) { looks[n] = nil; try? FileManager.default.removeItem(at: mine(n)); if p.look == n { p.look = "재원" } }
+    func dropLook(_ n: String) { looks[n] = nil; try? FileManager.default.removeItem(at: mine(n)); if p.look == n { p.look = "없음" } }
 
     // MARK: 찍은 사진 → 필터 → 사진 앱
     /// 원본 화소 그대로 필터를 입혀 저장용 파일로 만든다
@@ -140,7 +140,7 @@ final class Store: ObservableObject {
     /// p, ref는 셔터를 누른 순간의 설정이다. 처리되는 사이에 필터를 바꿔도 누를 때 보이던 대로 저장한다
     func finish(_ s: Camera.Shot, ratio: Double, p: Prefs, ref: String?) {
         let l = look(p.look, ref: ref), hold = Hold()
-        let t = Taken(id: "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(4))", ratio: ratio, look: p.look, amt: p.amt, ev: l == nil ? 0 : p.ev, tone: s.flashed ? nil : s.tone?.turned(s.side), ref: ref, wait: true)
+        let t = Taken(id: "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(4))", ratio: ratio, look: p.look, amt: p.amt, ev: l == nil ? 0 : p.ev, tone: s.flashed || l == nil ? nil : s.tone?.turned(s.side), ref: ref, wait: true)
         disk.async {
             let kept = (try? s.data.write(to: t.original)) != nil
             DispatchQueue.main.async {
@@ -237,7 +237,7 @@ struct Thumb: View {
             .task(id: url) {
                 if let c = Thumb.cache.object(forKey: url as NSURL) { im = c; return }
                 let u = url, side = Thumb.side; let r = await Task.detached(priority: .utility) { () -> UIImage? in
-                    guard let s = CGImageSourceCreateWithURL(u as CFURL, nil), let c = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+                    guard let s = CGImageSourceCreateWithURL(u as CFURL, nil), let c = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
                     return UIImage(cgImage: c)
                 }.value
                 if let r = r { Thumb.cache.setObject(r, forKey: u as NSURL); im = r }

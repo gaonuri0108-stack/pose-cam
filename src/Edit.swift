@@ -85,7 +85,7 @@ struct Edit: View {
     private func leave() { m.gone = true; dismiss() }
     private func change(_ u: [URL]) { let old = picks.map { $0.url }; picks = u.map { Pick(url: $0) }; Ask.toss(old); show(0) }
     private func show(_ i: Int) { guard !saving, picks.indices.contains(i) else { return }; at = i; ev = picks[i].ev; data = try? Data(contentsOf: picks[i].url); begin(nil, nil) }
-    private func load() { switch source { case .taken(let t): open(t); case .album(let u): guard picks.isEmpty else { return }; look = s.p.look == "사진처럼" ? "재원" : s.p.look; amt = s.p.amt; picks = u.map { Pick(url: $0) }; show(0) } }
+    private func load() { switch source { case .taken(let t): open(t); case .album(let u): guard picks.isEmpty else { return }; look = s.p.look == "사진처럼" ? "없음" : s.p.look; amt = s.p.amt; picks = u.map { Pick(url: $0) }; show(0) } }
     /// 저장하는 동안엔 다른 사진으로 넘기지 않는다
     private func open(_ t: Taken) { guard !saving else { return }; shot = t; look = t.look; amt = t.amt; ev = t.ev; grain = 0; data = try? Data(contentsOf: t.original); begin(t.ratio, t.tone) }
     private func turn(_ step: Int) { if !picks.isEmpty { return show(at + step) }; guard let t = shot, let i = s.shots.firstIndex(where: { $0.id == t.id }), s.shots.indices.contains(i + step) else { return }; open(s.shots[i + step]) }

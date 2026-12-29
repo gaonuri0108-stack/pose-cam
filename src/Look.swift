@@ -4,26 +4,27 @@ import Foundation
 struct Look: Codable, Equatable {
     var y: [Double], c: [Double?], sat: Double, top: Double
     var skin: Double? = nil, back: Double? = nil, max: Double? = nil, face: [Double]? = nil, pull: Double? = nil, lim: Double? = nil, part: Double? = nil
-    /// 밝은 곳의 빛이 둘레로 부드럽게 번지는 정도
-    var glow: Double? = nil
+    /// 그 사람 사진들이 원래 들쭉날쭉한 폭(가운데 절반의 반). 이 안에 있는 장면은 살살만 건드린다
+    var r: [Double]? = nil, rs: Double? = nil, rk: Double? = nil
 
     static let base: [(String, Look)] = {
-        let jae = Look(y: [0.070, 0.176, 0.304, 0.504, 0.668, 0.767, 0.858], c: [-0.016, 0.008, -0.021, 0.009, -0.020, 0.013], sat: 0.050, top: 0.945, skin: 0.64, back: 0.1, max: 0.7, face: [-0.045, 0.046])
+        // 값은 모두 그 필터의 사진을 한 장씩 재서 낸 중앙값. r·rs·rk는 사진마다 들쭉날쭉한 폭
+        let jae = Look(y: [0.061, 0.161, 0.300, 0.500, 0.663, 0.772, 0.871], c: [-0.015, 0.007, -0.020, 0.010, -0.020, 0.013], sat: 0.057, top: 0.961, skin: 0.599, back: 0, max: 0.6, face: [-0.060, 0.085], r: [0.020, 0.051, 0.070, 0.070, 0.059, 0.035, 0.028], rs: 0.013, rk: 0.073)
         var soft = jae; soft.part = 0.5
         return [
             ("재원", jae), ("재원 순한맛", soft),
-            ("뽀용", Look(y: [0.046, 0.117, 0.282, 0.452, 0.653, 0.777, 0.887], c: [-0.011, 0.014, -0.017, 0.011, -0.008, 0.010], sat: 0.071, top: 0.974, skin: 0.62, back: 0, max: 0.6, face: [-0.056, 0.063], glow: 0.34)),
-            ("소현", Look(y: [0.073, 0.124, 0.216, 0.347, 0.596, 0.761, 0.886], c: [-0.020, 0.011, -0.026, 0.010, -0.019, 0.012], sat: 0.053, top: 0.966, skin: 0.63, back: 0, max: 0.7, face: [-0.053, 0.054])),
-            ("로즐린", Look(y: [0.064, 0.174, 0.399, 0.591, 0.703, 0.801, 0.911], c: [-0.006, 0.006, -0.021, 0.014, -0.016, 0.007], sat: 0.042, top: 0.985, skin: 0.63, back: 0, max: 0.7, face: [-0.054, 0.049])),
-            ("레인", Look(y: [0.053, 0.125, 0.267, 0.560, 0.751, 0.853, 0.925], c: [-0.009, 0.008, -0.031, 0.021, -0.027, 0.016], sat: 0.042, top: 0.985, skin: 0.65, back: 0, max: 0.7, face: [-0.046, 0.039])),
-            ("누이수", Look(y: [0.066, 0.129, 0.229, 0.408, 0.625, 0.779, 0.935], c: [-0.016, 0.007, -0.014, 0.008, -0.011, 0.005], sat: 0.045, top: 0.985, skin: 0.60, back: 0, max: 0.7, face: [-0.052, 0.052])),
-            ("큐들", Look(y: [0.067, 0.110, 0.181, 0.423, 0.730, 0.834, 0.936], c: [-0.008, 0.009, -0.023, 0.011, -0.019, 0.006], sat: 0.034, top: 0.985, skin: 0.71, back: 0, max: 0.7, face: [-0.046, 0.053])),
-            ("크림", Look(y: [0.082, 0.205, 0.461, 0.665, 0.803, 0.872, 0.932], c: [-0.007, 0.007, -0.022, 0.015, -0.019, 0.008], sat: 0.037, top: 0.975)),
-            ("따뜻", Look(y: [0.065, 0.128, 0.294, 0.535, 0.698, 0.816, 0.915], c: [-0.013, 0.010, -0.030, 0.020, -0.027, 0.017], sat: 0.053, top: 0.970)),
-            ("차분", Look(y: [0.054, 0.106, 0.192, 0.366, 0.559, 0.699, 0.847], c: [-0.011, 0.005, -0.016, 0.008, -0.013, 0.006], sat: 0.046, top: 0.960)),
-            ("디카 낮", Look(y: [0.123, 0.204, 0.308, 0.481, 0.640, 0.793, 0.963], c: [-0.010, 0.002, -0.014, 0.006, -0.009, 0.006], sat: 0.039, top: 0.995, skin: 0.82, back: 0.5, face: [-0.035, 0.052], pull: 0.6, lim: 0.09)),
-            ("디카 밤", Look(y: [0.042, 0.094, 0.149, 0.260, 0.446, 0.726, 0.909], c: [-0.009, 0.011, 0.004, 0.012, -0.005, 0.007], sat: 0.028, top: 0.985, skin: 0.82, back: 1.7, face: [-0.040, 0.052], pull: 0.5, lim: 0.08)),
-            ("디카 살구", Look(y: [0.051, 0.102, 0.241, 0.447, 0.608, 0.694, 0.804], c: [-0.014, 0.019, -0.030, 0.019, -0.017, 0.009], sat: 0.059, top: 0.97, skin: 0.75, back: 0.8, face: [-0.048, 0.050], pull: 0.6, lim: 0.09)),
+            ("뽀용", Look(y: [0.054, 0.124, 0.293, 0.454, 0.656, 0.769, 0.887], c: [-0.011, 0.013, -0.017, 0.012, -0.007, 0.010], sat: 0.071, top: 0.977, skin: 0.593, back: 0, max: 0.6, face: [-0.067, 0.107], r: [0.015, 0.040, 0.080, 0.060, 0.045, 0.047, 0.033], rs: 0.010, rk: 0.074)),
+            ("소현", Look(y: [0.067, 0.115, 0.201, 0.393, 0.600, 0.785, 0.891], c: [-0.018, 0.012, -0.024, 0.002, -0.019, 0.012], sat: 0.057, top: 0.981, skin: 0.708, back: 0, max: 0.6, face: [-0.060, 0.086], r: [0.007, 0.023, 0.035, 0.068, 0.053, 0.067, 0.060], rs: 0.007, rk: 0.026)),
+            ("로즐린", Look(y: [0.048, 0.155, 0.304, 0.569, 0.696, 0.817, 0.910], c: [-0.006, 0.007, -0.021, 0.015, -0.016, 0.008], sat: 0.043, top: 0.990, skin: 0.616, back: 0, max: 0.6, face: [-0.060, 0.090], r: [0.015, 0.081, 0.155, 0.122, 0.082, 0.058, 0.055], rs: 0.011, rk: 0.056)),
+            ("레인", Look(y: [0.049, 0.119, 0.267, 0.559, 0.754, 0.855, 0.928], c: [-0.009, 0.008, -0.031, 0.020, -0.027, 0.016], sat: 0.042, top: 0.990, skin: 0.638, back: 0, max: 0.6, face: [-0.060, 0.095], r: [0.019, 0.038, 0.084, 0.086, 0.067, 0.040, 0.024], rs: 0.008, rk: 0.079)),
+            ("누이수", Look(y: [0.058, 0.123, 0.224, 0.404, 0.620, 0.786, 0.947], c: [-0.016, 0.006, -0.013, 0.008, -0.010, 0.005], sat: 0.045, top: 0.990, skin: 0.522, back: 0, max: 0.6, face: [-0.055, 0.077], r: [0.014, 0.023, 0.038, 0.048, 0.058, 0.062, 0.040], rs: 0.012, rk: 0.092)),
+            ("큐들", Look(y: [0.060, 0.106, 0.173, 0.405, 0.712, 0.832, 0.939], c: [-0.008, 0.009, -0.024, 0.013, -0.020, 0.006], sat: 0.034, top: 0.990, skin: 0.742, back: 0, max: 0.6, face: [-0.047, 0.065], r: [0.034, 0.039, 0.047, 0.126, 0.070, 0.056, 0.028], rs: 0.009, rk: 0.029)),
+            ("크림", Look(y: [0.087, 0.231, 0.462, 0.666, 0.799, 0.874, 0.931], c: [-0.008, 0.007, -0.016, 0.010, -0.017, 0.007], sat: 0.036, top: 0.990, skin: 0.583, back: 0, max: 0.6, face: [-0.049, 0.071], r: [0.026, 0.074, 0.089, 0.043, 0.045, 0.041, 0.038], rs: 0.013, rk: 0.067)),
+            ("따뜻", Look(y: [0.065, 0.144, 0.300, 0.512, 0.688, 0.815, 0.926], c: [-0.014, 0.008, -0.025, 0.017, -0.018, 0.010], sat: 0.056, top: 0.990, skin: 0.619, back: 0, max: 0.6, face: [-0.055, 0.081], r: [0.020, 0.045, 0.060, 0.045, 0.046, 0.043, 0.044], rs: 0.012, rk: 0.077)),
+            ("차분", Look(y: [0.050, 0.099, 0.180, 0.366, 0.580, 0.732, 0.858], c: [-0.011, 0.007, -0.016, 0.012, -0.011, 0.008], sat: 0.051, top: 0.948, skin: 0.589, back: 0, max: 0.6, face: [-0.056, 0.089], r: [0.023, 0.032, 0.047, 0.075, 0.054, 0.058, 0.077], rs: 0.017, rk: 0.095)),
+            ("디카 낮", Look(y: [0.118, 0.207, 0.324, 0.489, 0.647, 0.790, 0.940], c: [-0.005, 0.002, -0.013, 0.006, -0.010, 0.008], sat: 0.034, top: 0.990, skin: 0.707, back: 0.3, max: 0.6, face: [-0.030, 0.064], r: [0.023, 0.022, 0.048, 0.047, 0.038, 0.073, 0.052], rs: 0.010, rk: 0.068)),
+            ("디카 밤", Look(y: [0.038, 0.091, 0.147, 0.257, 0.445, 0.735, 0.917], c: [-0.009, 0.011, 0.005, 0.011, -0.006, 0.007], sat: 0.028, top: 0.990, skin: 0.859, back: 1.2, max: 0.6, face: [-0.030, 0.055], r: [0.020, 0.020, 0.032, 0.051, 0.067, 0.027, 0.023], rs: 0.004, rk: 0.001)),
+            ("디카 살구", Look(y: [0.042, 0.099, 0.238, 0.448, 0.612, 0.695, 0.809], c: [-0.014, 0.019, -0.029, 0.019, -0.017, 0.009], sat: 0.059, top: 0.930, skin: 0.640, back: 0.4, max: 0.6, face: [-0.058, 0.074], r: [0.016, 0.040, 0.094, 0.076, 0.049, 0.056, 0.039], rs: 0.014, rk: 0.060)),
         ]
     }()
 }
@@ -34,23 +35,23 @@ struct Look: Codable, Equatable {
 
 /// 그림 한 장을 잰 값: 밝기 분포 7점, 무채색 면의 색, 채도, 얼굴
 struct Tone: Codable {
-    struct Face: Codable { var b, c, y, x, v, r: Double }
+    struct Face: Codable {
+        var b, c, y, x, v, r: Double
+        /// 얼굴이 보이는 정도. 얼굴이 사라지면 천천히 0으로 간다
+        var w: Double? = nil
+    }
     var y: [Double], c: [Double?], sat: Double, k: Face?
     static let pct = [0.02, 0.10, 0.25, 0.50, 0.75, 0.90, 0.98]
 
     /// 48×64 BGRA 그림을 잰다
     init(bgra d: UnsafePointer<UInt8>, stride: Int) {
         let n = 48 * 64
-        var ys = [Float](repeating: 0, count: n), z = [Double](repeating: 0, count: 9), ks: [Double] = []
-        var sat = 0.0, kw = 0.0, kx = 0.0, ky = 0.0, kb = 0.0, kr = 0.0
+        var ys = [Float](repeating: 0, count: n), z = [Double](repeating: 0, count: 9)
+        var sat = 0.0
         for j in 0..<64 { for i in 0..<48 {
             let p = d + j * stride + i * 4, b = Double(p[0]) / 255, g = Double(p[1]) / 255, r = Double(p[2]) / 255
             let y = 0.299 * r + 0.587 * g + 0.114 * b, cb = (b - y) * 0.564, cr = (r - y) * 0.713, s = (cb * cb + cr * cr).squareRoot(), q = y < 0.33 ? 0 : y < 0.66 ? 3 : 6
             ys[j * 48 + i] = Float(y); sat += s
-            if y > 0.25, cr > 0.018, cr < 0.13, cb < -0.012, cb > -0.12, cr > -cb * 0.45, cr < -cb * 2.6 {
-                let px = (Double(i) + 0.5) / 48, py = (Double(j) + 0.5) / 64, w = exp(-((px - 0.5) * (px - 0.5) + (py - 0.42) * (py - 0.42)) * 7)
-                if w > 0.25 { ks.append(y); kb += w * cb; kr += w * cr; kw += w; kx += w * px; ky += w * py }
-            }
             if s < 0.06 { z[q] += cb; z[q + 1] += cr; z[q + 2] += 1 }
         } }
         ys.sort(); let N = Double(n)
@@ -59,10 +60,7 @@ struct Tone: Codable {
         for q in [0, 3, 6] { let m = z[q + 2]; if m > N * 0.03 { cs.append(z[q] / m); cs.append(z[q + 1] / m) } else { cs.append(nil); cs.append(nil) } }
         self.c = cs
         self.sat = sat / N
-        if Double(ks.count) > N * 0.012 {
-            ks.sort()
-            k = Face(b: kb / kw, c: kr / kw, y: ks[min(ks.count - 1, jsRound(Double(ks.count) * 0.5))], x: clamp(kx / kw, 0.3, 0.7), v: clamp(ky / kw, 0.25, 0.62), r: clamp((Double(ks.count) / N).squareRoot() * 0.9, 0.18, 0.34))
-        } else { k = nil }
+        k = nil
     }
 
     /// 화면이 갑자기 튀지 않게 전 값과 섞는다
@@ -72,7 +70,7 @@ struct Tone: Codable {
         o.y = zip(a.y, y).map { $0 + ($1 - $0) * t }
         o.c = zip(a.c, c).map { p, q in p != nil && q != nil ? p! + (q! - p!) * t : q }
         o.sat = a.sat + (sat - a.sat) * t
-        if let p = a.k, let q = k { let m = { (u: Double, v: Double) in u + (v - u) * t * 0.6 }; o.k = Face(b: m(p.b, q.b), c: m(p.c, q.c), y: m(p.y, q.y), x: m(p.x, q.x), v: m(p.v, q.v), r: m(p.r, q.r)) } else { o.k = k ?? a.k }
+        if let p = a.k, let q = k { let m = { (u: Double, v: Double) in u + (v - u) * t * 0.6 }; o.k = Face(b: m(p.b, q.b), c: m(p.c, q.c), y: m(p.y, q.y), x: m(p.x, q.x), v: m(p.v, q.v), r: m(p.r, q.r), w: m(p.w ?? 1, q.w ?? 1)) } else if var p = a.k { p.w = (p.w ?? 1) * (1 - t); o.k = p.w! < 0.03 ? nil : p } else { o.k?.w = 1 }
         return o
     }
 
@@ -99,8 +97,9 @@ struct Plan {
     init(lut: [Float]) { self.lut = lut }
     init(_ m: Tone, _ t: Look, amt a: Double) {
         let amt = a * (t.part ?? 1), pull = t.pull ?? 0.8, lim = t.lim ?? 0.125
+        let near = { (d: Double, r: Double?) -> Double in guard let r = r else { return d * pull }; let a = abs(d); return (d < 0 ? -1 : 1) * (min(a, r) * 0.5 + max(0, a - r) * 0.8) }
         var xs = [0.0], v = [0.012]
-        for (i, x0) in m.y.enumerated() { let x = max(x0, xs.last! + 0.012); if x > 0.97 { continue }; xs.append(x); v.append(x + clamp((t.y[i] - x) * pull, -lim, lim)) }
+        for (i, x0) in m.y.enumerated() { let x = max(x0, xs.last! + 0.012); if x > 0.97 { continue }; xs.append(x); v.append(x + clamp(near(t.y[i] - x, t.r?[i]), -lim, lim)) }
         xs.append(1); v.append(t.top)
         for i in stride(from: v.count - 2, to: 0, by: -1) { v[i] = min(v[i], v[i + 1] - (xs[i + 1] - xs[i]) * 0.5) }
         for i in 1..<v.count { v[i] = max(v[i], v[i - 1] + (xs[i] - xs[i - 1]) * 0.5) }
@@ -112,17 +111,18 @@ struct Plan {
             for k in -26...26 { let q = i + k, y = q < 0 ? 2 * raw[0] - raw[-q] : q > 255 ? 2 * raw[255] - raw[510 - q] : raw[q]; s += y * Plan.bell[k + 26] }
             let x = Double(i) / 255; return Float(clamp(x + (s / sum - x) * amt, 0, 1))
         }
-        S = 1 + (clamp(t.sat / max(m.sat, 0.005), 0.66, 1.1) - 1) * 0.8 * amt
-        let k = m.k ?? Tone.Face(b: 0, c: 0, y: 0.5, x: 0.5, v: 0.44, r: 0.28)
-        if let skin = t.skin {
-            let now = Double(lut[jsRound(k.y * 255)]), goal = max(skin, min(0.74, m.k?.y ?? 0))
-            fl = [clamp(log2((-log2(1 - goal * goal)) / (-log2(1 - pow(min(0.9, now), 2)))), -0.15, m.k != nil ? (t.max ?? 1.15) : 0.3) * amt, (t.back ?? 0) * amt, k.x, k.v, k.r]
+        let was = max(m.sat, 0.005); S = clamp(t.rs != nil ? 1 + near(t.sat - was, t.rs) / was : 1 + (clamp(t.sat / was, 0.66, 1.1) - 1) * 0.8, 0.7, 1.25); S = 1 + (S - 1) * amt
+        // 얼굴이 있을 때만 얼굴 밝기를 맞춘다. 이미 그 사람 사진들만큼 밝으면 건드리지 않는다
+        if let skin = t.skin, let k = m.k {
+            let now = clamp(Double(lut[jsRound(k.y * 255)]), 0.05, 0.92), goal = now >= skin ? now : clamp(Swift.max(now + near(skin - now, t.rk), min(k.y, skin)), 0.05, 0.92), w = (k.w ?? 1) * amt
+            fl = [clamp(log2(log2(1 - goal * goal) / log2(1 - now * now)), 0, t.max ?? 0.7) * w, (t.back ?? 0) * w, k.x, k.v, k.r]
         }
         for i in 0..<6 { if let x = t.c[i], let q = m.c[i] { c[i] = clamp((x - q * S) * 0.85, -0.032, 0.032) * amt } }
         if let f = m.k {
             let tb = t.face?[0] ?? -0.046, tr = t.face?[1] ?? 0.046, w = clamp((f.y - 0.5) / 0.3, 0, 1)
-            let (S1, c1) = (S, c), at = { (i: Int) in (i == 0 ? f.b : f.c) * S1 + c1[2 + i] * (1 - w) + c1[4 + i] * w }
-            sk = [1 + (clamp(tb / min(-0.012, at(0)), 0.5, 1.25) - 1) * 0.85 * amt, 1 + (clamp(tr / max(0.014, at(1)), 0.6, 1.5) - 1) * 0.85 * amt]
+            let grow = pow(clamp(Double(lut[jsRound(f.y * 255)]) / max(f.y, 0.02), 0.8, 1.45), 0.8), on = (f.w ?? 1) * amt
+            let (S1, c1) = (S, c), at = { (i: Int) in (i == 0 ? f.b : f.c) * S1 * grow + c1[2 + i] * (1 - w) + c1[4 + i] * w }
+            sk = [1 + (clamp(tb / min(-0.012, at(0)), 0.5, 1.25) - 1) * 0.85 * on, 1 + (clamp(tr / max(0.014, at(1)), 0.6, t.rk != nil ? 1.18 : 1.5) - 1) * 0.85 * on]
         }
     }
 }

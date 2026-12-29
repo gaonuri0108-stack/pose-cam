@@ -6,13 +6,12 @@ import Metal
 import QuartzCore
 import UIKit
 import UniformTypeIdentifiers
+import Vision
 
 /// 필터를 그래픽 칩으로 입힌다. 화면과 저장되는 사진이 같은 계산을 쓴다.
 final class Engine {
     static let shared = Engine()
     let dev: MTLDevice, queue: MTLCommandQueue, pipe: MTLRenderPipelineState
-    /// 빛 번짐용: 작게 줄이기, 흐리기
-    private let small: MTLRenderPipelineState, soft: MTLRenderPipelineState
     /// 화면용과 저장용을 따로 둔다. 서로 다른 줄에서 동시에 쓰기 때문이다
     private var live: CVMetalTextureCache!, cache: CVMetalTextureCache!
     private let lock = NSLock()
@@ -30,25 +29,22 @@ final class Engine {
     static let source = """
     #include <metal_stdlib>
     using namespace metal;
-    struct U{float4 crop,c01,c2s,fl,at,gr,ex;};
+    struct U{float4 crop,c01,c2s,fl,at,gr;};
     struct V{float4 p[[position]];float2 u;float2 v;};
     vertex V vs(uint i[[vertex_id]],constant U&k[[buffer(0)]]){float2 p=float2(i==1?3.:-1.,i==2?3.:-1.),q=p*.5+.5;V o;o.p=float4(p,0,1);o.v=float2(q.x,1.-q.y);o.u=k.crop.xy+o.v*k.crop.zw;return o;}
     static float h2(float2 p){return fract(sin(dot(p,float2(127.1,311.7)))*43758.5453);}
     static float nz(float2 p){float2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+float2(1,0)),f.x),mix(h2(i+float2(0,1)),h2(i+float2(1,1)),f.x),f.y);}
-    fragment float4 fs(V i[[stage_in]],texture2d<float> im[[texture(0)]],texture2d<float> bl[[texture(1)]],constant U&k[[buffer(0)]],constant float*cv[[buffer(1)]]){
+    fragment float4 fs(V i[[stage_in]],texture2d<float> im[[texture(0)]],constant U&k[[buffer(0)]],constant float*cv[[buffer(1)]]){
     constexpr sampler s(filter::linear,address::clamp_to_edge);float3 c=im.sample(s,i.u).rgb;
-    if(k.ex.x>0.){float3 b=bl.sample(s,i.u).rgb;float m=dot(b,float3(.299,.587,.114));c=1.-(1.-c)*(1.-mix(float3(m),b,.75)*smoothstep(.25,.95,m)*k.ex.x);}
     float y=dot(c,float3(.299,.587,.114)),q=y*255.,f=min(floor(q),255.);
     float n=mix(cv[int(f)],cv[int(min(f+1.,255.))],q-f);
-    float2 h=float2((c.b-y)*.564,(c.r-y)*.713)*k.at.z;h+=mix(mix(k.c01.xy,k.c01.zw,smoothstep(.18,.48,y)),k.c2s.xy,smoothstep(.5,.8,y))*smoothstep(0.,.1,y);
+    float2 h=float2((c.b-y)*.564,(c.r-y)*.713)*k.at.z*pow(clamp(n/max(y,.02),.8,1.45),.8);h+=mix(mix(k.c01.xy,k.c01.zw,smoothstep(.18,.48,y)),k.c2s.xy,smoothstep(.5,.8,y))*smoothstep(0.,.1,y);
     float s1=smoothstep(.01,.04,h.y),s2=1.-smoothstep(-.025,0.,h.x),s3=smoothstep(.18,.4,y);h*=mix(float2(1.),k.c2s.zw,s1*s2*s3);
     float r=n+h.y/.713,l=n+h.x/.564;float3 o=clamp(float3(r,(n-.299*r-.114*l)/.587,l),0.,1.);
     float as=k.fl.w;float2 e=(i.v-k.at.xy)*float2(min(as,1.),min(1./as,1.));float g=exp(-dot(e,e)/(k.fl.z*k.fl.z*2.)),x=k.at.w+k.fl.x*g-k.fl.y*(1.-g);
-    if(abs(x)>.002){float3 t=o*o;t=x>0.?1.-pow(1.-t,float3(exp2(x))):t*exp2(x);o=sqrt(t);}
+    if(abs(x)>.002){float3 t=o*o;if(x>0.){float L=dot(t,float3(.2126,.7152,.0722)),M=1.-pow(1.-min(L,1.),exp2(x));float3 a=1.-pow(1.-t,float3(exp2(x))),b=t*(M/max(L,.0001));t=mix(b,a,smoothstep(.6,1.,max(b.r,max(b.g,b.b))));}else t*=exp2(x);o=sqrt(clamp(t,0.,1.));}
     if(k.gr.x>0.){float2 p=i.v*k.gr.zw/k.gr.y;float a=(nz(p)+nz(p*1.9+7.3)-1.)*k.gr.x*.16*(1.-abs(2.*dot(o,float3(.299,.587,.114))-1.)*.6);o=clamp(o+a,0.,1.);}
     return float4(o+(fract(52.9829189*fract(dot(floor(i.p.xy),float2(.06711056,.00583715))))-.5)/255.,1.);}
-    fragment float4 dn(V i[[stage_in]],texture2d<float> im[[texture(0)]],constant float2&t[[buffer(0)]]){constexpr sampler s(filter::linear,address::clamp_to_edge);float3 c=0.;for(int y=0;y<6;y++)for(int x=0;x<6;x++)c+=im.sample(s,i.v+(float2(x,y)-2.5)/6.*t).rgb;return float4(c/36.,1.);}
-    fragment float4 bu(V i[[stage_in]],texture2d<float> im[[texture(0)]],constant float2&t[[buffer(0)]]){constexpr sampler s(filter::linear,address::clamp_to_edge);float3 c=0.;float w=0.;for(int j=-12;j<=12;j++){float g=exp(-float(j*j)/50.);c+=im.sample(s,i.v+float(j)*t).rgb*g;w+=g;}return float4(c/w,1.);}
     """
 
     private init() {
@@ -56,7 +52,6 @@ final class Engine {
         let lib = try! dev.makeLibrary(source: Engine.source, options: nil), d = MTLRenderPipelineDescriptor()
         d.vertexFunction = lib.makeFunction(name: "vs"); d.fragmentFunction = lib.makeFunction(name: "fs"); d.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipe = try! dev.makeRenderPipelineState(descriptor: d)
-        d.fragmentFunction = lib.makeFunction(name: "dn"); small = try! dev.makeRenderPipelineState(descriptor: d); d.fragmentFunction = lib.makeFunction(name: "bu"); soft = try! dev.makeRenderPipelineState(descriptor: d)
         CVMetalTextureCacheCreate(nil, nil, dev, nil, &live); CVMetalTextureCacheCreate(nil, nil, dev, nil, &cache)
         let n = NotificationCenter.default
         // 새로 그리기를 막고, 이미 맡긴 그림이 끝날 때까지 잠깐 기다린 뒤에 뒤로 간다
@@ -76,26 +71,11 @@ final class Engine {
         let W = Double(src.width), H = Double(src.height), r = Double(out.width) / Double(out.height), cw = min(1, H * r / W), ch = min(1, W / r / H)
         let plan = p.look != nil && tone != nil ? Plan(tone!, p.look!, amt: p.amt) : Plan.flat
         let f = { (a: Double, b: Double, c: Double, d: Double) in SIMD4<Float>(Float(a), Float(b), Float(c), Float(d)) }
-        var u = [f((1 - cw) / 2, (1 - ch) / 2, cw, ch), f(plan.c[0], plan.c[1], plan.c[2], plan.c[3]), f(plan.c[4], plan.c[5], plan.sk[0], plan.sk[1]), f(plan.fl[0], plan.fl[1], plan.fl[4], r), f(plan.fl[2], plan.fl[3], plan.S, p.ev * 1.5), f(p.grain, grainCell, Double(out.width), Double(out.height)), f(0, 0, 0, 0)]
-        var haze = src; if let g = p.look?.glow, tone != nil, let b = blur(cb, src) { haze = b; u[6].x = Float(min(0.6, g * p.amt)) }
+        var u = [f((1 - cw) / 2, (1 - ch) / 2, cw, ch), f(plan.c[0], plan.c[1], plan.c[2], plan.c[3]), f(plan.c[4], plan.c[5], plan.sk[0], plan.sk[1]), f(plan.fl[0], plan.fl[1], plan.fl[4], r), f(plan.fl[2], plan.fl[3], plan.S, p.ev * 1.5), f(p.grain, grainCell, Double(out.width), Double(out.height))]
         let d = MTLRenderPassDescriptor(); d.colorAttachments[0].texture = out; d.colorAttachments[0].loadAction = .dontCare; d.colorAttachments[0].storeAction = .store
         guard let e = cb.makeRenderCommandEncoder(descriptor: d) else { return }
-        e.setRenderPipelineState(pipe); e.setVertexBytes(&u, length: 112, index: 0); e.setFragmentBytes(&u, length: 112, index: 0); e.setFragmentBytes(plan.lut, length: 1024, index: 1); e.setFragmentTexture(src, index: 0); e.setFragmentTexture(haze, index: 1)
+        e.setRenderPipelineState(pipe); e.setVertexBytes(&u, length: 96, index: 0); e.setFragmentBytes(&u, length: 96, index: 0); e.setFragmentBytes(plan.lut, length: 1024, index: 1); e.setFragmentTexture(src, index: 0)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding()
-    }
-    /// 짧은 쪽 160칸으로 줄여서 흐린다. 크기가 늘 같아서 화면과 저장본의 번짐이 똑같다
-    private func blur(_ cb: MTLCommandBuffer, _ src: MTLTexture) -> MTLTexture? {
-        let k = 160 / Double(min(src.width, src.height)), w = max(1, Int((Double(src.width) * k).rounded())), h = max(1, Int((Double(src.height) * k).rounded()))
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false); d.usage = [.shaderRead, .renderTarget]; d.storageMode = .private
-        guard let a = dev.makeTexture(descriptor: d), let b = dev.makeTexture(descriptor: d) else { return nil }
-        var u = [SIMD4<Float>](repeating: .zero, count: 7); u[0] = SIMD4(0, 0, 1, 1)
-        let px = SIMD2<Float>(1 / Float(w), 1 / Float(h))
-        for (from, to, state, step) in [(src, a, small, px), (a, b, soft, SIMD2(px.x, 0)), (b, a, soft, SIMD2(0, px.y))] {
-            let r = MTLRenderPassDescriptor(); r.colorAttachments[0].texture = to; r.colorAttachments[0].loadAction = .dontCare; r.colorAttachments[0].storeAction = .store
-            guard let e = cb.makeRenderCommandEncoder(descriptor: r) else { return nil }
-            var t = step; e.setRenderPipelineState(state); e.setVertexBytes(&u, length: 112, index: 0); e.setFragmentBytes(&t, length: 8, index: 0); e.setFragmentTexture(from, index: 0); e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding()
-        }
-        return a
     }
     /// 입자 크기는 사진 크기에 맞춘다
     private func cell(_ w: Int, _ h: Int) -> Double { max(1, Double(max(w, h)) / 1700) }
@@ -144,7 +124,36 @@ final class Engine {
     }
 
     /// 가운데 3:4를 48×64로 줄여서 잰다
-    static func measure(_ b: CVPixelBuffer) -> Tone? {
+    /// 얼굴 자리와 그 안의 살색을 잰다. 벽이나 나무를 살색으로 잘못 보지 않게 얼굴을 직접 찾는다
+    /// side: 폰을 눕혀서 장면이 옆으로 누워 들어오면 0이 아니다(방향은 Tone.turned와 같다)
+    static func face(_ b: CVPixelBuffer, side: Int = 0) -> Tone.Face? {
+        for o in side == 0 ? [CGImagePropertyOrientation.up] : [side > 0 ? .left : .right, .up] {
+            let q = VNDetectFaceRectanglesRequest(); guard (try? VNImageRequestHandler(cvPixelBuffer: b, orientation: o, options: [:]).perform([q])) != nil else { continue }
+            // 가장 큰 얼굴. 너무 작으면 배경 사람으로 본다
+            guard let f = (q.results ?? []).filter({ $0.confidence > 0.4 }).max(by: { $0.boundingBox.width < $1.boundingBox.width })?.boundingBox, f.width > 0.05 else { continue }
+            let back = { (r: CGRect) -> CGRect in o == .right ? CGRect(x: r.minY, y: 1 - r.maxX, width: r.height, height: r.width) : o == .left ? CGRect(x: 1 - r.maxY, y: r.minX, width: r.height, height: r.width) : r }
+            let all = back(CGRect(x: f.minX, y: 1 - f.maxY, width: f.width, height: f.height))
+            // 눈과 머리카락을 피해 볼과 코 둘레만
+            let skin = back(CGRect(x: f.minX + f.width * 0.2, y: 1 - f.maxY + f.height * 0.35, width: f.width * 0.6, height: f.height * 0.5))
+            CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+            guard let p = CVPixelBufferGetBaseAddress(b)?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
+            var ys: [Double] = [], us: [Double] = [], vs: [Double] = []
+            for j in 0..<40 { for i in 0..<40 {
+                let x = Int((skin.minX + skin.width * (Double(i) + 0.5) / 40) * Double(W)), y = Int((skin.minY + skin.height * (Double(j) + 0.5) / 40) * Double(H)); guard x >= 0, y >= 0, x < W, y < H else { continue }
+                let c = p + y * row + x * 4, B = Double(c[0]) / 255, G = Double(c[1]) / 255, R = Double(c[2]) / 255, Y = 0.299 * R + 0.587 * G + 0.114 * B, u = (B - Y) * 0.564, v = (R - Y) * 0.713
+                if Y > 0.12, v > -0.005, u < 0.02, v < 0.16 { ys.append(Y); us.append(u); vs.append(v) }
+            } }
+            guard ys.count > 300 else { continue }
+            // 얼굴 자리는 가운데 3:4 안에서의 위치로 바꾼다
+            let w = min(Double(W), Double(H) * 0.75), h = min(Double(H), Double(W) / 0.75), mid = { (a: [Double]) in a.sorted()[a.count / 2] }
+            return Tone.Face(b: mid(us), c: mid(vs), y: mid(ys), x: clamp((all.midX * Double(W) - (Double(W) - w) / 2) / w, 0.1, 0.9), v: clamp((all.midY * Double(H) - (Double(H) - h) / 2) / h, 0.1, 0.9), r: clamp(max(all.width * Double(W) / w, all.height * Double(H) / h) * 0.9, 0.16, 0.36), w: 1)
+        }
+        return nil
+    }
+    static func measure(_ b: CVPixelBuffer) -> Tone? { var t = plain(b); t?.k = face(b); return t }
+    /// 얼굴 빼고 밝기와 색만
+    static func plain(_ b: CVPixelBuffer) -> Tone? {
         CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(b) else { return nil }
         let W = CVPixelBufferGetWidth(b), H = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b), w = min(W, H * 3 / 4), h = min(H, W * 4 / 3)
@@ -185,11 +194,12 @@ final class Engine {
         for k in [kCGImagePropertyOrientation, kCGImagePropertyTIFFDictionary, kCGImagePropertyGPSDictionary, kCGImagePropertyMakerAppleDictionary] { q[k] = p[k] }
         if var e = p[kCGImagePropertyExifDictionary] as? [CFString: Any] { e[kCGImagePropertyExifPixelXDimension] = w; e[kCGImagePropertyExifPixelYDimension] = h; q[kCGImagePropertyExifDictionary] = e }
         CGImageDestinationAddImage(o, im, q as CFDictionary)
-        if let a = glow(s, W, H, CGRect(x: x, y: y, width: w, height: h)) { CGImageDestinationAddAuxiliaryDataInfo(o, a.0, a.1 as CFDictionary) }
+        for a in glow(s, W, H, CGRect(x: x, y: y, width: w, height: h)) { CGImageDestinationAddAuxiliaryDataInfo(o, a.0, a.1 as CFDictionary) }
         return CGImageDestinationFinalize(o) ? out as Data : nil
     }
     /// 사진에 딸린 HDR 밝기 지도에서 같은 자리를 잘라낸다
-    private static func glow(_ s: CGImageSource, _ W: Int, _ H: Int, _ r: CGRect) -> (CFString, [CFString: Any])? {
+    private static func glow(_ s: CGImageSource, _ W: Int, _ H: Int, _ r: CGRect) -> [(CFString, [CFString: Any])] {
+        var all: [(CFString, [CFString: Any])] = []
         var kinds = [kCGImageAuxiliaryDataTypeHDRGainMap]; if #available(iOS 18.0, macCatalyst 18.0, *) { kinds.append(kCGImageAuxiliaryDataTypeISOGainMap) }
         for k in kinds {
             guard var a = CGImageSourceCopyAuxiliaryDataInfoAtIndex(s, 0, k) as? [CFString: Any], let d = a[kCGImageAuxiliaryDataInfoData] as? Data, var i = a[kCGImageAuxiliaryDataInfoDataDescription] as? [CFString: Any], let w = i[kCGImagePropertyWidth] as? Int, let h = i[kCGImagePropertyHeight] as? Int, let row = i[kCGImagePropertyBytesPerRow] as? Int, let f = i[kCGImagePropertyPixelFormat] as? Int else { continue }
@@ -199,9 +209,9 @@ final class Engine {
             guard cw > 0, ch > 0 else { continue }
             var o = Data(capacity: cw * n * ch); for j in 0..<ch { let b = d.startIndex + (y + j) * row + x * n; o.append(d[b..<b + cw * n]) }
             i[kCGImagePropertyWidth] = cw; i[kCGImagePropertyHeight] = ch; i[kCGImagePropertyBytesPerRow] = cw * n
-            a[kCGImageAuxiliaryDataInfoData] = o; a[kCGImageAuxiliaryDataInfoDataDescription] = i; return (k, a)
+            a[kCGImageAuxiliaryDataInfoData] = o; a[kCGImageAuxiliaryDataInfoDataDescription] = i; all.append((k, a))
         }
-        return nil
+        return all
     }
 
     /// 비율 r(가로/세로)로 가운데를 자른 크기
