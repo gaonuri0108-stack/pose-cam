@@ -304,6 +304,8 @@ extension Camera: AVCapturePhotoCaptureDelegate {
 #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
 /// 카메라가 없는 가짜 아이폰에서 시험할 때 쓰는 장면
 enum Mock {
+    /// 화면을 찍어 볼 때 막대와 줄이 저절로 안 사라지게 한다
+    static let still = on && ProcessInfo.processInfo.environment["STILL"] == "1"
     static let path = ProcessInfo.processInfo.environment["MOCK"], on = path != nil
     static let side = Int(ProcessInfo.processInfo.environment["SIDE"] ?? "") ?? 0
     static let data = path.flatMap { FileManager.default.contents(atPath: $0) }

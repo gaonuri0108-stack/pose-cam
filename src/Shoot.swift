@@ -7,6 +7,7 @@ struct ShootView: View {
     @StateObject var cam = Camera()
     @Environment(\.scenePhase) private var phase
     @State private var spot0: Spot?; @State private var zoom0: Double?; @State private var aim: CGPoint?; @State private var aimNo = 0; @State private var left = 0; @State private var clock: Timer?; @State private var blink = false; @State private var glow = false; @State private var icons: [String: UIImage] = [:]
+    @State private var plan = Plan(); @State private var awake = false; @State private var wakeNo = 0; @State private var holding = false; @State private var settled = false
     @State private var got: (Sheet, [URL])?; @State private var asking = false
     /// 위에 다른 창이 없어서 찍어도 되는 상태
     private var free: Bool { sheet == nil && cover == nil && !asking }
@@ -25,22 +26,43 @@ struct ShootView: View {
     private var stage: Double { lying ? 1 / out : out }
     private var ratioName: String { let r = max(out, 1 / out), n = Store.ratios.min { abs($0.1 - r) < abs($1.1 - r) }!.0; return out > 1.01 ? n : n.split(separator: ":").reversed().joined(separator: ":") }
 
+    /// 찍는 화면은 기본 카메라처럼 폭을 꽉 채운다. 크기와 자리는 비율로만 정하고, 고르는 줄을 여닫아도 변하지 않는다
+    struct Plan: Equatable {
+        static let top = 46.0, foot = 116.0, strip = 84.0
+        var size = CGSize.zero, y = 0.0, over = 0.0, under = 0.0, covers = false
+        /// 사진 아래 끝에서 아래 버튼까지 남은 틈. 줄이 이만큼은 사진을 덜 가린다
+        var gap = 0.0
+        init() {}
+        init(_ z: CGSize, bottom: Double, stage: Double) {
+            let w = min(Double(z.width), (Double(z.height) + bottom) * stage), h = w / stage, foot = Double(z.height) - Plan.foot, room = foot - Plan.top
+            size = CGSize(width: w, height: h)
+            // 사이에 들어가면 고르는 줄 자리를 남기고 가운데, 길면 버튼 밑으로 들어간다
+            y = h <= room ? Plan.top + max(0, room - Plan.strip - h) / 2 : max(0, min(Plan.top, Double(z.height) + bottom - h))
+            over = max(0, Plan.top - y); under = max(0, y + h - foot); gap = max(0, foot - y - h); covers = y + h > foot - Plan.strip + 4
+        }
+    }
     var body: some View {
-        VStack(spacing: 0) {
-            top.frame(height: 46)
-            GeometryReader { g in
-                let w = min(g.size.width, g.size.height * stage)
-                finder(CGSize(width: w, height: w / stage)).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if s.p.open { Group { if s.p.tab == "ref" { refStrip } else { LookStrip(names: s.names, now: $s.p.look, icons: icons, make: { sheet = .tone }, drop: s.dropLook, mine: Set(s.looks.keys)) } }.padding(.top, 9) }
-            HStack(spacing: 8) { tab("레퍼런스", "ref"); tab("필터", "look") }.frame(height: 34)
-            shutter.padding(.bottom, 10)
+        GeometryReader { g in
+            let m = Plan(g.size, bottom: Double(g.safeAreaInsets.bottom), stage: stage)
+            ZStack(alignment: .top) {
+                finder(m).frame(maxWidth: .infinity).offset(y: m.y)
+                VStack(spacing: 0) {
+                    top.frame(height: Plan.top).background(shade(m.over > 0).ignoresSafeArea())
+                    Spacer(minLength: 0).allowsHitTesting(false)
+                    if s.p.open, settled { strip.frame(height: Plan.strip).background(shade(m.covers)).transition(.opacity) }
+                    VStack(spacing: 0) {
+                        HStack(spacing: 8) { tab("레퍼런스", "ref"); tab("필터", "look") }.frame(height: 34)
+                        shutter.padding(.bottom, 10)
+                    }.frame(height: Plan.foot).background(shade(m.under > 0).ignoresSafeArea())
+                }
+            }.frame(width: g.size.width, height: g.size.height, alignment: .top)
+            .onAppear { plan = m }.onChange(of: m) { v in plan = v }
         }
         .foregroundColor(.white).background(Color.black.ignoresSafeArea())
         .overlay(Color.white.ignoresSafeArea().opacity(glow ? 1 : 0).allowsHitTesting(false))
-        .onAppear { s.settle(); cam.willShoot = { blink = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) { withAnimation(.easeOut(duration: 0.16)) { blink = false } } }; apply(); cam.start(front: s.p.front); demo() }
+        .onAppear { s.settle(); cam.willShoot = { blink = true; DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) { withAnimation(.easeOut(duration: 0.16)) { blink = false } } }; apply(); cam.start(front: s.p.front); demo(); settle() }
         .onChange(of: phase) { p in if p == .active { s.settle() }; if p == .active, cover == nil { cam.start(front: s.p.front) } else if p == .background { stopClock(); cam.hush(); cam.stop() } }
-        .onChange(of: s.p) { _ in apply() }.onChange(of: s.ref) { _ in apply() }.onChange(of: stage) { v in cam.setSensorWide(v > 1.05) }.onChange(of: cam.hasSensorWide) { _ in cam.setSensorWide(stage > 1.05) }
+        .onChange(of: s.p) { [old = s.p] p in apply(); if (p.op, p.amt, p.ev, p.look, p.tab) != (old.op, old.amt, old.ev, old.look, old.tab) || (p.open && !old.open) { wake() } }.onChange(of: s.ref) { _ in apply(); wake() }.onChange(of: stage) { v in cam.setSensorWide(v > 1.05) }.onChange(of: cam.hasSensorWide) { _ in cam.setSensorWide(stage > 1.05) }
         .onChange(of: s.p.tab) { _ in drawIcons() }.onChange(of: cam.state) { v in if v == .on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { drawIcons() } } }.onChange(of: s.p.front) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { drawIcons() } }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AVCaptureDeviceSubjectAreaDidChangeNotification"))) { _ in cam.sceneMoved() }
         .onChange(of: free) { f in if !f { stopClock() } }
@@ -51,6 +73,38 @@ struct ShootView: View {
             case .edit(let e): Edit(source: e).environmentObject(s)
             }
         }
+    }
+
+    /// 화면 크기가 정해진 뒤에, 줄이 사진을 덮는 폰에서는 닫은 채로 시작한다
+    private func settle() {
+        guard !settled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            var shut = plan.covers
+            #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
+            if Mock.still { shut = false }
+            #endif
+            if shut { s.p.open = false }; settled = true
+        }
+    }
+    private func shade(_ on: Bool) -> some View { Color.black.opacity(on ? 0.45 : 0) }
+    private var strip: some View { Group { if s.p.tab == "ref" { refStrip } else { LookStrip(names: s.names, now: $s.p.look, icons: icons, make: { sheet = .tone }, drop: s.dropLook, mine: Set(s.looks.keys)) } } }
+    /// 막대는 만지는 동안만 보이고, 손을 뗀 지 4초가 지나면 사라진다. 고르는 줄은 저절로 닫지 않는다
+    private func wake() {
+        wakeNo += 1; let n = wakeNo; if !awake { withAnimation(.easeOut(duration: 0.15)) { awake = true } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if n == wakeNo { rest() } }
+    }
+    /// 막대를 누르고 있는 동안에는 시간을 세지 않는다
+    private func hold(_ on: Bool) { holding = on; if !on { wake() } }
+    /// 사진을 덮고 있던 줄을 닫는다. 닫을 게 없으면 false
+    @discardableResult private func tuck() -> Bool { guard s.p.open, plan.covers else { return false }; withAnimation(.easeOut(duration: 0.15)) { s.p.open = false }; return true }
+    private func rest() {
+        if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { return }
+        #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
+        if Mock.still { return }
+        #endif
+        if holding { return }
+        if !free { return wake() }
+        withAnimation(.easeOut(duration: 0.25)) { awake = false }
     }
 
     // MARK: 위
@@ -79,27 +133,28 @@ struct ShootView: View {
     private func setRatio(_ n: String) { let w = out > 1.01; if likeRef { s.p.wide = w != lying }; s.p.ratio = n }
 
     // MARK: 가운데
-    private func finder(_ z: CGSize) -> some View {
-        ZStack {
-            Finder(cam: cam, active: free, tap: { p in focus(p) }, move: { d, k, c, end in drag(d, k, c, end, z) }, press: press)
+    private func finder(_ m: Plan) -> some View {
+        let z = m.size, low = m.under + (s.p.open && m.covers ? Plan.strip - m.gap : 0), clear = Double(z.height) - m.over - low
+        return ZStack {
+            Finder(cam: cam, active: free, tap: { p in if !tuck() { focus(p); wake() } }, move: { d, k, c, end in drag(d, k, c, end, z) }, press: press)
             if let r = s.ref { ghost(r, z) }
             if s.p.lines { Lines().stroke(.white.opacity(0.45), lineWidth: 0.6).allowsHitTesting(false) }
             if let a = aim { Rectangle().stroke(gold, lineWidth: 1.3).frame(width: 74, height: 74).position(x: a.x * z.width, y: a.y * z.height).allowsHitTesting(false).transition(.opacity) }
             if left > 0 { Text("\(left)").font(.system(size: 110, weight: .thin)).shadow(radius: 8).rotationEffect(turn).allowsHitTesting(false) }
             Color.black.opacity(blink ? 0.85 : 0).allowsHitTesting(false)
-            HStack {
-                if s.p.tab == "ref" { if s.ref != nil { SideBar(title: "레퍼런스", value: $s.p.op, range: 0...0.9, turn: turn, room: z.height) } } else if s.look(s.p.look) != nil { SideBar(title: "필터 세기", value: $s.p.amt, range: 0.2...1.5, zero: 1, turn: turn, room: z.height) }
+            if awake || (s.p.open && m.covers) { HStack {
+                if !s.p.open { Color.clear.frame(width: 44, height: 1).allowsHitTesting(false) } else if s.p.tab == "ref" { if s.ref != nil { SideBar(title: "레퍼런스", value: $s.p.op, range: 0...0.9, turn: turn, room: clear, hold: hold) } } else if s.look(s.p.look) != nil { SideBar(title: "필터 세기", value: $s.p.amt, range: 0.2...1.5, zero: 1, turn: turn, room: clear, hold: hold) }
                 Spacer()
-                SideBar(title: "밝기", value: $s.p.ev, range: -1...1, zero: 0, turn: turn, room: z.height)
-            }.padding(.horizontal, 4)
-            VStack { if let t = s.said { Text(t).font(.system(size: 13.5, weight: .medium)).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 9).background(Color.black.opacity(0.62)).clipShape(RoundedRectangle(cornerRadius: 12)).padding(10).transition(.opacity) }; Spacer(); zoomRow }.padding(.bottom, 12)
+                SideBar(title: "밝기", value: $s.p.ev, range: -1...1, zero: 0, turn: turn, room: clear, hold: hold)
+            }.padding(.horizontal, 4).padding(.top, m.over).padding(.bottom, low).transition(.opacity) }
+            VStack { if let t = s.said { Text(t).font(.system(size: 13.5, weight: .medium)).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 9).background(Color.black.opacity(0.62)).clipShape(RoundedRectangle(cornerRadius: 12)).padding(10).transition(.opacity) }; Spacer(); zoomRow }.padding(.top, m.over).padding(.bottom, low + 12)
             if cam.state == .denied || cam.state == .failed { blocked }
         }.frame(width: z.width, height: z.height).clipped().animation(.easeOut(duration: 0.18), value: s.said)
     }
     /// 레퍼런스는 화면 위에만 얹는다. 저장되는 사진은 카메라가 찍은 데이터로만 만든다
     private func ghost(_ r: Ref, _ z: CGSize) -> some View {
         let b = lying ? CGSize(width: z.height, height: z.width) : z
-        return Full(url: r.full).frame(width: b.width, height: b.height).scaleEffect(x: s.spot.s * s.spot.f, y: s.spot.s).offset(x: s.spot.x * b.width, y: s.spot.y * b.width).rotationEffect(turn).opacity(s.p.op).allowsHitTesting(false)
+        return Full(url: r.full).frame(width: b.width, height: b.height).scaleEffect(x: s.spot.s * s.spot.f, y: s.spot.s).offset(x: s.spot.x * b.width, y: s.spot.y * b.width).rotationEffect(turn).frame(width: z.width, height: z.height).opacity(s.p.op).allowsHitTesting(false)
     }
     private var zoomRow: some View {
         HStack(spacing: 9) {
@@ -139,7 +194,7 @@ struct ShootView: View {
     }
     private var row: [Ref] { let a = s.shown; if let r = s.ref, !a.contains(r) { return [r] + a }; return a }
     private func tool(_ n: String, _ t: String) -> some View { VStack(spacing: 6) { Image(systemName: n).font(.system(size: 17)); Text(t).font(.system(size: 11)) }.frame(width: 50, height: 66).background(Color(white: 0.12)).clipShape(RoundedRectangle(cornerRadius: 8)) }
-    private func tab(_ t: String, _ k: String) -> some View { Button { if s.p.tab == k { s.p.open.toggle() } else { s.p.tab = k; s.p.open = true } } label: { Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(s.p.tab == k && s.p.open ? gold : Color(white: 0.6)).padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle()) } }
+    private func tab(_ t: String, _ k: String) -> some View { Button { withAnimation(.easeOut(duration: 0.18)) { if s.p.tab == k { s.p.open.toggle() } else { s.p.tab = k; s.p.open = true } }; wake() } label: { Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(s.p.tab == k ? (s.p.open ? gold : .white) : Color(white: 0.68)).padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle()) } }
     private var shutter: some View {
         HStack {
             Button { cam.stop(); if let t = s.shots.first { cover = .edit(.taken(t)) } else { sheet = .album } } label: {
@@ -157,7 +212,7 @@ struct ShootView: View {
         #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
         guard Mock.on else { return }
         Demo.fit(); let e = ProcessInfo.processInfo.environment, n = e["SCENE"] ?? ""
-        var p = Prefs(); p.tab = n.hasPrefix("look") ? "look" : "ref"; p.wide = e["WIDE"] == "1"; p.front = e["FRONT"] == "1"; p.ratio = e["RATIO"] ?? "사진"; p.look = e["LOOK"] ?? "재원"; p.lines = e["GRID"] == "1"; s.p = p
+        var p = Prefs(); p.tab = n.hasPrefix("look") ? "look" : "ref"; p.wide = e["WIDE"] == "1"; p.front = e["FRONT"] == "1"; p.ratio = e["RATIO"] ?? "사진"; p.look = e["LOOK"] ?? "재원"; p.lines = e["GRID"] == "1"; p.open = e["OPEN"] != "0"; s.p = p; if p.open { wake() }
         if n == "ref", let r = s.refs.first(where: { $0.shape == (e["SHAPE"] ?? "세로") }) { s.choose(r) }
         if n == "lib" { cover = .lib }
         if n == "edit" { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { press(); DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if let t = s.shots.first { cover = .edit(.taken(t)) } } } }
@@ -184,6 +239,7 @@ struct ShootView: View {
     func press() {
         guard free else { return }
         if clock != nil { return stopClock() }
+        tuck()
         guard s.p.timer > 0 else { return snap() }
         left = s.p.timer; clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in left -= 1; if left <= 0 { stopClock(); snap() } }
     }

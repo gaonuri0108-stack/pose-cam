@@ -55,7 +55,7 @@ struct Finder: UIViewRepresentable {
 
 /// 화면 옆의 세로 막대
 struct SideBar: View {
-    let title: String; @Binding var value: Double; let range: ClosedRange<Double>; var zero: Double? = nil; let turn: Angle, room: Double
+    let title: String; @Binding var value: Double; let range: ClosedRange<Double>; var zero: Double? = nil; let turn: Angle, room: Double; var hold: (Bool) -> Void = { _ in }
     @State private var from: Double?
     var body: some View {
         GeometryReader { g in
@@ -67,11 +67,11 @@ struct SideBar: View {
             }
             .frame(maxWidth: .infinity).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { d in
-                if from == nil { from = value }
+                if from == nil { from = value; hold(true) }
                 var v = clamp(from! - Double(d.translation.height / h) * (range.upperBound - range.lowerBound), range.lowerBound, range.upperBound)
                 if let z = zero, abs(v - z) < (range.upperBound - range.lowerBound) * 0.03 { v = z }
                 value = v
-            }.onEnded { _ in from = nil })
+            }.onEnded { _ in from = nil; hold(false) })
         }
         .overlay(Text(title).font(.system(size: 12, weight: .semibold)).fixedSize().rotationEffect(turn).offset(y: turn == .zero ? -22 : -38), alignment: .top)
         .shadow(color: .black.opacity(0.5), radius: 2).frame(width: 44, height: clamp(room - (turn == .zero ? 60 : 110), 90, 200))
