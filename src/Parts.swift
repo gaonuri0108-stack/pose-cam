@@ -27,8 +27,8 @@ struct Finder: UIViewRepresentable {
         }
         func gestureRecognizer(_ a: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool { !(a is UITapGestureRecognizer) && !(b is UITapGestureRecognizer) }
         @objc func onTap(_ g: UITapGestureRecognizer) { let q = g.location(in: self); me.tap(CGPoint(x: q.x / bounds.width, y: q.y / bounds.height)) }
-        @objc func onPan(_ g: UIPanGestureRecognizer) { if g.state == .began { shift = .zero }; let t = g.translation(in: self); shift = CGSize(width: t.x, height: t.y); at = g.location(in: self); send(g) }
-        @objc func onPinch(_ g: UIPinchGestureRecognizer) { if g.state == .began { grow = 1 }; grow = g.scale; at = g.location(in: self); send(g) }
+        @objc func onPan(_ g: UIPanGestureRecognizer) { if g.state == .began { shift = .zero }; let t = g.translation(in: self); shift = CGSize(width: t.x, height: t.y); if grow == 1 || g.numberOfTouches >= 2 { at = g.location(in: self) }; send(g) }
+        @objc func onPinch(_ g: UIPinchGestureRecognizer) { if g.state == .began { grow = 1 }; if g.numberOfTouches >= 2 { grow = g.scale; at = g.location(in: self) }; send(g) }
         private func send(_ g: UIGestureRecognizer) {
             let end = g.state == .ended || g.state == .cancelled || g.state == .failed
             me.move(shift, grow, CGPoint(x: at.x - bounds.midX, y: at.y - bounds.midY), end)

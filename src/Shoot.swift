@@ -49,7 +49,7 @@ struct ShootView: View {
                 VStack(spacing: 0) {
                     top.frame(height: Plan.top).background(shade(m.over > 0).ignoresSafeArea())
                     Spacer(minLength: 0).allowsHitTesting(false)
-                    if s.p.open, settled { strip.frame(height: Plan.strip).background(shade(m.covers)).transition(.opacity) }
+                    if shown { strip.frame(height: Plan.strip).background(shade(m.covers)).transition(.opacity) }
                     VStack(spacing: 0) {
                         HStack(spacing: 8) { tab("레퍼런스", "ref"); tab("필터", "look") }.frame(height: 34)
                         shutter.padding(.bottom, 10)
@@ -92,6 +92,8 @@ struct ShootView: View {
         let p = s.p, o = last; last = p; guard let o = o else { return }
         if (p.op, p.amt, p.ev, p.look, p.tab) != (o.op, o.amt, o.ev, o.look, o.tab) || (p.open && !o.open) { wake() }
     }
+    /// 고르는 줄이 실제로 보이는 상태
+    private var shown: Bool { s.p.open && settled }
     private func shade(_ on: Bool) -> some View { Color.black.opacity(on ? 0.45 : 0) }
     private var strip: some View { Group { if s.p.tab == "ref" { refStrip } else { LookStrip(names: s.names, now: $s.p.look, icons: icons, make: { sheet = .tone }, drop: s.dropLook, mine: Set(s.looks.keys)) } } }
     /// 막대는 만지는 동안만 보이고, 손을 뗀 지 4초가 지나면 사라진다. 고르는 줄은 저절로 닫지 않는다
@@ -102,7 +104,7 @@ struct ShootView: View {
     /// 막대를 누르고 있는 동안에는 시간을 세지 않는다
     private func hold(_ on: Bool) { holding = on; if !on { wake() } }
     /// 사진을 덮고 있던 줄을 닫는다. 닫을 게 없으면 false
-    @discardableResult private func tuck() -> Bool { guard s.p.open, plan.covers else { return false }; withAnimation(.easeOut(duration: 0.15)) { s.p.open = false }; return true }
+    @discardableResult private func tuck() -> Bool { guard shown, plan.covers else { return false }; withAnimation(.easeOut(duration: 0.15)) { s.p.open = false }; return true }
     private func rest() {
         if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { return }
         #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
@@ -140,7 +142,7 @@ struct ShootView: View {
 
     // MARK: 가운데
     private func finder(_ m: Plan) -> some View {
-        let z = m.size, low = m.under + (s.p.open && settled && m.covers ? Plan.strip - m.gap : 0), clear = Double(z.height) - m.over - low
+        let z = m.size, low = m.under + (shown && m.covers ? Plan.strip - m.gap : 0), clear = Double(z.height) - m.over - low
         return ZStack {
             Finder(cam: cam, active: free, tap: { p in if !tuck() { focus(p); wake() } }, move: { d, k, c, end in drag(d, k, c, end, z) }, press: press)
             if let r = s.ref { ghost(r, z) }
@@ -148,8 +150,8 @@ struct ShootView: View {
             if let a = aim { Rectangle().stroke(gold, lineWidth: 1.3).frame(width: 74, height: 74).position(x: a.x * z.width, y: a.y * z.height).allowsHitTesting(false).transition(.opacity) }
             if left > 0 { Text("\(left)").font(.system(size: 110, weight: .thin)).shadow(radius: 8).rotationEffect(turn).allowsHitTesting(false) }
             Color.black.opacity(blink ? 0.85 : 0).allowsHitTesting(false)
-            if awake || (s.p.open && settled && m.covers) { HStack {
-                if !s.p.open { Color.clear.frame(width: 44, height: 1).allowsHitTesting(false) } else if s.p.tab == "ref" { if s.ref != nil { SideBar(title: "레퍼런스", value: $s.p.op, range: 0...0.9, turn: turn, room: clear, hold: hold) } } else if s.look(s.p.look) != nil { SideBar(title: "필터 세기", value: $s.p.amt, range: 0.2...1.5, zero: 1, turn: turn, room: clear, hold: hold) }
+            if awake || (shown && m.covers) { HStack {
+                if !shown { Color.clear.frame(width: 44, height: 1).allowsHitTesting(false) } else if s.p.tab == "ref" { if s.ref != nil { SideBar(title: "레퍼런스", value: $s.p.op, range: 0...0.9, turn: turn, room: clear, hold: hold) } } else if s.look(s.p.look) != nil { SideBar(title: "필터 세기", value: $s.p.amt, range: 0.2...1.5, zero: 1, turn: turn, room: clear, hold: hold) }
                 Spacer()
                 SideBar(title: "밝기", value: $s.p.ev, range: -1...1, zero: 0, turn: turn, room: clear, hold: hold)
             }.padding(.horizontal, 4).padding(.top, m.over).padding(.bottom, low).transition(.opacity) }
@@ -200,7 +202,7 @@ struct ShootView: View {
     }
     private var row: [Ref] { let a = s.shown; if let r = s.ref, !a.contains(r) { return [r] + a }; return a }
     private func tool(_ n: String, _ t: String) -> some View { VStack(spacing: 6) { Image(systemName: n).font(.system(size: 17)); Text(t).font(.system(size: 11)) }.frame(width: 50, height: 66).background(Color(white: 0.12)).clipShape(RoundedRectangle(cornerRadius: 8)) }
-    private func tab(_ t: String, _ k: String) -> some View { Button { withAnimation(.easeOut(duration: 0.18)) { if s.p.tab == k { s.p.open.toggle() } else { s.p.tab = k; s.p.open = true } }; settled = true } label: { Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(s.p.tab == k ? (s.p.open ? gold : .white) : Color(white: 0.68)).padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle()) } }
+    private func tab(_ t: String, _ k: String) -> some View { Button { withAnimation(.easeOut(duration: 0.18)) { if s.p.tab == k { s.p.open = !shown } else { s.p.tab = k; s.p.open = true } }; settled = true } label: { Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(s.p.tab == k ? (shown ? gold : .white) : Color(white: 0.68)).padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle()) } }
     private var shutter: some View {
         HStack {
             Button { cam.stop(); if let t = s.shots.first { cover = .edit(.taken(t)) } else { sheet = .album } } label: {
@@ -251,7 +253,8 @@ struct ShootView: View {
     }
     private func stopClock() { clock?.invalidate(); clock = nil; left = 0 }
     func snap() {
-        guard free else { return }
+        // 앞카메라 화면 플래시가 켜지는 동안 또 누르면 원래 밝기를 잃어버린다
+        guard free, !glow else { return }
         let light = UIScreen.main.brightness
         let r = out, p = s.p, ref = s.ref?.id, own = s.p.front && s.p.flash == .on && !cam.canFlash
         let go = { cam.shoot(flash: p.flash, big: p.big) { x in if own { glow = false; UIScreen.main.brightness = light }; if let x = x { s.finish(.init(data: x.data, tone: x.tone, side: x.side, flashed: x.flashed || own), ratio: r, p: p, ref: ref) } else { s.say("사진을 찍지 못했어요. 한 번 더 눌러 주세요.") } } }
@@ -289,7 +292,7 @@ struct Press: ButtonStyle { func makeBody(configuration c: Configuration) -> som
 struct Lines: Shape { func path(in r: CGRect) -> Path { Path { p in for i in [1.0, 2.0] { let x = r.width * i / 3, y = r.height * i / 3; p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: r.height)); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: r.width, y: y)) } } } }
 struct Full: View {
     let url: URL; @State private var im: UIImage?
-    var body: some View { ZStack { if let i = im { Image(uiImage: i).resizable().scaledToFit() } }.task(id: url) { let u = url; im = await Task.detached { UIImage(contentsOfFile: u.path)?.preparingForDisplay() }.value } }
+    var body: some View { ZStack { if let i = im { Image(uiImage: i).resizable().scaledToFit() } }.task(id: url) { let u = url; let got = await Task.detached { UIImage(contentsOfFile: u.path)?.preparingForDisplay() }.value; if !Task.isCancelled { im = got } } }
 }
 /// 짧은 질문 창
 enum Ask {
