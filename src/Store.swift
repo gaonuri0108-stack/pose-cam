@@ -5,7 +5,7 @@ import UIKit
 
 /// 설정. 바꾸면 바로 저장된다
 struct Prefs: Codable, Equatable {
-    var op = 0.4, timer = 0, front = false, look = "없음", amt = 1.0, ev = 0.0, ratio = "사진", wide = false, shape = "전체", folder = "전체"
+    var op = 0.4, timer = 0, front = false, look = "없음", amt = 1.0, ev = 0.0, ratio = "4:3", wide = false, shape = "전체", folder = "전체"
     var lines = false, flash = Camera.Flash.off, tab = "ref", open = true, big = false
 }
 struct Spot: Codable, Equatable { var x = 0.0, y = 0.0, s = 1.0, f = 1.0 }
@@ -64,7 +64,8 @@ final class Store: ObservableObject {
 
     // MARK: 레퍼런스
     var shown: [Ref] { refs.filter { (p.folder == "전체" || $0.folder == p.folder) && (p.shape == "전체" || $0.shape == p.shape) } }
-    func choose(_ r: Ref?) { ref = r; spot = r.flatMap { spots[$0.id] } ?? Spot(); if r != nil { p.ratio = "사진" } }
+    /// 사진을 골라도 비율은 그대로 둔다(3:4 = 기본 카메라 1배와 같은 넓이). "사진 그대로"는 비율 버튼에서 고른 그 사진에만 쓴다
+    func choose(_ r: Ref?) { ref = r; spot = r.flatMap { spots[$0.id] } ?? Spot(); if p.ratio == "사진" { p.ratio = "4:3" } }
     func keepSpot() { if let r = ref { spots[r.id] = spot; save(spots, "spots") } }
     func add(_ list: [URL], to folder: String) {
         line.async {
